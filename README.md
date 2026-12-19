@@ -117,6 +117,71 @@ generate_gaming_world.sh <scene.blend> <game-intent-prompt> <animated-npc.fbx> [
 
 `game-name` 是可选参数，用于隔离不同游戏的输出目录。脚本会自动检查 Blender、Python、输入文件、API Key、模型名称以及 Hunyuan3D 后端配置。
 
+## 按任务难度选择后端
+
+使用 [Python 流水线](scripts/run_codex_pipeline.py) 可以分别切换规划 Agent、参考图和 3D 生成。上面的 Shell 入口仍使用原有 DashScope 流程。Python 入口不指定配置时使用 Codex CLI、Codex 原生图像工具和本地 Hunyuan3D，所有难度都沿用原参数。原生图像工具无法指定或核实底层图像模型。
+
+### 先看路由结果
+
+```bash
+python scripts/run_codex_pipeline.py routes \
+  --backend-config scripts/backends.example.json \
+  --prompt "收集宝箱并解锁出口" \
+  --asset-plan output/game_staging/monster_hunt/asset_realization/asset_plan.json
+```
+
+将路径换成已有的资产计划。没有计划时省略 `--asset-plan`，命令会尝试读取当前 `--demo` 的计划，找不到时只显示四个规划阶段。预览只读本地文件，无需密钥、GPU 或模型服务。
+
+[示例配置](scripts/backends.example.json) 只启用混元分档，其余候选模型保持未选中。以下推理步数是试验起点，实际速度和质量需要按模型实测。
+
+| 难度 | 资产判断示例 | 示例配置下的 3D 参数 |
+|---|---|---|
+| simple | 木箱、球体、石块 | hunyuan_fast，15 步 |
+| standard | 没有明显特征的道具 | hunyuan3d，30 步 |
+| complex | 战马、骑手、精密机械 | hunyuan_detail，40 步 |
+
+[路由器](scripts/backend_router.py) 使用本地规则。规划任务按阶段和用户意图的长度、分支及多阶段关键词分类。图像与 3D 共享每个资产的难度，分别选择后端。判断依据包括角色类型、名称和英文设计提示，复杂特征优先。描述歧义可能导致误判。可在配置的 `assets.<asset_id>.difficulty` 指定难度，其次读取资产计划里的 `difficulty`，最后使用自动分类。指定阶段或资产的后端优先于分档映射，未填写的档位沿用内置默认值。
+
+### 配置其他模型
+
+复制示例配置，保留 `providers`，按需修改下列三个字段。模型名需改为网关实际部署 ID，密钥仅通过环境变量提供。指定 `--backend-config` 优先于环境变量 `CODE2GAMES_BACKEND_CONFIG`。
+
+```json
+{
+  "routes": {
+    "agent": {"simple": "kimi", "standard": "codex", "complex": "claude"},
+    "image": {"simple": "z-image", "standard": "flux", "complex": "gpt-image-2"},
+    "mesh": {"simple": "hunyuan_fast", "standard": "hunyuan3d", "complex": "hunyuan_detail"}
+  },
+  "stages": {"scene_understanding": "codex", "rules": "codex"},
+  "assets": {
+    "song_horse": {"difficulty": "complex", "image": "codex_native_image"},
+    "smoke_chest": {"mesh": "hunyuan3d"}
+  }
+}
+```
+
+- Agent 支持 `codex` 和 `chat_completions`。前者可用不同的 `model` 注册多个 Codex 配置。后者向网关的 `/chat/completions` 发送非流式请求，要求回复内容是 JSON 对象。Kimi 和 Claude 示例需要兼容网关。四个阶段为 `scene_understanding`、`rules`、`placements`、`asset_plan`，接收图片的阶段需选择支持视觉输入的模型。
+- 图像支持 `codex_native_image` 和 `images_generations`。FLUX、GPT Image 2 和 Z-Image 示例需要网关接受 `POST /images/generations` 的 `model`、`prompt`、`n` 并返回 `data[0].b64_json`。仅返回 URL 的接口需自行转换。使用 `--style-reference` 时选原生工具，纯文本图像后端会明确报错。
+- 两类网关的 `base_url_env` 填环境变量名，其值为接口根地址，包含需要的版本前缀。配置 `api_key_env` 后使用 Bearer 鉴权。请求可能包含场景图片和游戏设计数据，请使用可信网关。
+- 3D 支持 `hunyuan3d` 的 `steps` 和 `octree_resolution` 参数，以及外部 `mesh_command`。Meshy 和 Tripo 是占位项，直接选中会报错。接入时可将对应项替换为 `{"kind":"mesh_command","command":["/path/to/python","/path/to/worker.py"],"timeout":1800}`。程序从标准输入读取一个 JSON 对象，其中 `asset` 为资产记录，`image` 和 `output` 为绝对路径。程序负责提交任务、轮询、下载 GLB 到 `output` 并以 0 退出。流水线随后检查文件和底座几何。仅加载可信配置，命令会以当前用户身份执行。
+
+### 运行与排查
+
+```bash
+export CODE2GAMES_BACKEND_CONFIG="$PWD/scripts/backends.example.json"
+python scripts/run_codex_pipeline.py doctor
+python scripts/run_codex_pipeline.py run --demo routed_demo \
+  --scene /path/to/scene.blend --prompt "收集宝箱并解锁出口" \
+  --npc assets/mixamo/mixamo_run.fbx --blender blender \
+  --hunyuan-python /path/to/hunyuan/bin/python \
+  --hunyuan-repo /path/to/Hunyuan3D-2.1 --weights /path/to/weights
+```
+
+可加 `--dry-run` 查看命令，或用 `--hunyuan-backend gradio --hunyuan-server http://127.0.0.1:7860` 连接已运行的服务。单独执行 `images`、`meshes` 或 `scripts/song_riding/run_pre_ue.py` 同样支持这份配置。切换模型后建议换一个 demo，`--reuse-images` 和 `--skip-existing` 会复用已有结果，骑马示例默认复用。
+
+在 `output/game_staging/<demo>/` 下查看 `codex/run-*.json`、`asset_generation/codex_image_manifest.json` 和 `asset_generation/asset_generation_manifest.json` 的 `route` 字段。后端失败会记录错误，不自动切到其他服务。运行 `python -m unittest discover -s scripts` 可离线验证路由和适配器。
+
 ## 输出文件
 
 当游戏名为 `monster_hunt` 时，主要输出位于：
