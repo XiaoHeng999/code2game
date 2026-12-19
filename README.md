@@ -140,7 +140,67 @@ python scripts/run_codex_pipeline.py routes \
 | standard | 没有明显特征的道具 | hunyuan3d，30 步 |
 | complex | 战马、骑手、精密机械 | hunyuan_detail，40 步 |
 
-[路由器](scripts/backend_router.py) 使用本地规则。规划任务按阶段和用户意图的长度、分支及多阶段关键词分类。图像与 3D 共享每个资产的难度，分别选择后端。判断依据包括角色类型、名称和英文设计提示，复杂特征优先。描述歧义可能导致误判。可在配置的 `assets.<asset_id>.difficulty` 指定难度，其次读取资产计划里的 `difficulty`，最后使用自动分类。指定阶段或资产的后端优先于分档映射，未填写的档位沿用内置默认值。
+[路由器](scripts/backend_router.py) 使用本地规则。规划任务按阶段和用户意图的长度、分支及多阶段关键词分类。每个资产按几何、纹理、运动和精度分别评估。图像难度取几何和纹理的最高档，3D 难度取几何、运动和精度的最高档。判断依据包括角色类型、名称和英文设计提示，复杂特征优先。描述歧义可能导致误判。可在配置的 `assets.<asset_id>.difficulty` 指定难度，其次读取资产计划里的 `difficulty`，最后使用自动分类。指定阶段或资产的后端优先于分档映射，未填写的档位沿用内置默认值。
+
+### 离线生成三个道具
+
+[自适应配置](scripts/backends.adaptive.json) 允许简单资产优先使用本地程序化建模。运行下面的示例只需安装 Python 依赖。示例使用 [资产计划](scripts/props.example.json) 中指定的输出路径，重复运行会更新这些文件。
+
+```bash
+python scripts/run_codex_pipeline.py backends --backend-config scripts/backends.adaptive.json
+python scripts/run_codex_pipeline.py routes --backend-config scripts/backends.adaptive.json \
+  --asset-plan scripts/props.example.json
+python scripts/run_codex_pipeline.py run --demo adaptive_props --from-stage 7 --to-stage 8 \
+  --python "$(command -v python)" --asset-plan scripts/props.example.json \
+  --backend-config scripts/backends.adaptive.json
+```
+
+查看 `assets/generated_glb/adaptive_props/` 中的宝箱、金币、石块，以及 `output/game_staging/adaptive_props/pipeline_report/index.html`。仅运行第 7、8 阶段时支持外部计划，无需场景、提示或 NPC。其他资产可能选中 Codex 和 Hunyuan，请先检查 `routes`。只允许本地建模时将 `routes.mesh` 三档都设为 `"procedural"` 或本地库，不匹配时会报错。
+
+**程序化建模** 支持宝箱、木箱、金币、球、石块、圆柱和方盒。模板按资产名称匹配，要求几何、运动、精度均为简单且纹理没有复杂要求。圆柱和方盒需要 `flat_base_policy: "allow"`。输出使用顶点色，按 `expected_size_meters` 指定的 XYZ 尺寸生成静态 GLB，不包含骨骼或贴图。程序化建模和资产库都不需要参考图，预览中的 `image` 为 `null`，图像清单中记为 `not_required`。指定 `--style-reference` 会排除不支持风格迁移的后端。
+
+**候选排序** 可以在各档中配置单个后端名或有序数组。数组中缺少必要网关环境变量的候选会被排除。可用候选按 `质量权重 × 质量评分 − 成本权重 × 成本评分 − 延迟权重 × 延迟评分` 排序，同分按原顺序。权重与评分取 0 至 1，省略的权重为 0，省略的评分为 0.5。示例中的评分是人工估计值，未根据历史运行数据训练。可在 `candidates` 中查看得分和排除原因。
+
+### 使用资产库与质量检查
+
+以下是完整的可选配置。将其保存为 JSON 文件，并在同一目录创建 `library.json`。省略 `policy` 时，按数组顺序优先尝试可用的本地库。
+
+```json
+{
+  "providers": {
+    "stock": {"kind": "library", "catalog": "library.json"}
+  },
+  "routes": {
+    "mesh": {
+      "simple": ["stock", "procedural", "hunyuan3d"],
+      "standard": ["stock", "hunyuan3d"],
+      "complex": "hunyuan3d"
+    }
+  },
+  "quality": {
+    "min_faces": 12,
+    "max_faces": 80000,
+    "max_degenerate_fraction": 0.01,
+    "require_watertight": false,
+    "max_attempts": 2
+  }
+}
+```
+
+`library.json` 只列出允许复用的 GLB，文件路径相对于清单目录。请为输出另选路径，避免覆盖库内素材。
+
+```json
+[
+  {"name": "Wooden Chest", "aliases": ["宝箱", "treasure chest"], "path": "models/chest.glb"},
+  {"name": "Gold Coin", "role": "collectible", "style": "Song", "path": "models/coin.glb"}
+]
+```
+
+检索使用名称和别名精确匹配，忽略大小写并归一化空格、连字符和下划线。库条目指定的 `role` 需匹配计划的 `asset_role`，计划指定的 `style` 需匹配库条目的风格。按清单顺序选择首个通过检查的文件，未命中再从其他候选中选择。手动指定的资产后端优先且仅尝试该后端。
+
+检索、缓存和新生成网格共用几何检查，包括连续底座检测、三角面数、退化面比例和网格封闭性。新阈值默认不强制。封闭性按导入的索引拓扑判断，UV 接缝等位置的重复顶点可能影响结果。几何检查无法确认语义、美术风格或动画适用性。
+
+`quality.max_attempts` 包含首次执行，默认 1。可读网格未通过质量阈值时，系统按评分尝试剩余的同类输入候选，每个后端最多一次。无图路径只尝试其他无图后端，不会额外调用生图服务。使用参考图的候选可能触发再次推理或付费调用。服务异常、文件损坏和命令失败会报错。查看建模清单的 `attempts`、`quality` 和 `glb_base_check` 了解结果。
 
 ### 配置其他模型
 
@@ -180,7 +240,7 @@ python scripts/run_codex_pipeline.py run --demo routed_demo \
 
 可加 `--dry-run` 查看命令，或用 `--hunyuan-backend gradio --hunyuan-server http://127.0.0.1:7860` 连接已运行的服务。单独执行 `images`、`meshes` 或 `scripts/song_riding/run_pre_ue.py` 同样支持这份配置。切换模型后建议换一个 demo，`--reuse-images` 和 `--skip-existing` 会复用已有结果，骑马示例默认复用。
 
-在 `output/game_staging/<demo>/` 下查看 `codex/run-*.json`、`asset_generation/codex_image_manifest.json` 和 `asset_generation/asset_generation_manifest.json` 的 `route` 字段。后端失败会记录错误，不自动切到其他服务。运行 `python -m unittest discover -s scripts` 可离线验证路由和适配器。
+在 `output/game_staging/<demo>/` 下查看 `codex/run-*.json`、`asset_generation/codex_image_manifest.json` 和 `asset_generation/asset_generation_manifest.json` 的 `route` 字段。默认单次执行，错误会写入清单或失败记录。运行 `python -m unittest discover -s scripts` 可离线验证路由和适配器。
 
 ## 输出文件
 
