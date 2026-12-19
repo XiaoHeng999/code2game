@@ -208,6 +208,8 @@ def stage_commands(args):
     staging = Path(get_staging_root(ROOT))
     packet = staging / "default_camera_packet"
     plan = staging / "asset_realization/asset_plan.json"
+    if args.asset_plan and 7 <= args.from_stage <= args.to_stage <= 8:
+        plan = Path(args.asset_plan).resolve()
     staged = staging / "staged_scene.blend"
     path = staging / "gameplay_path/gameplay_path.json"
     output = staging / "gameplay_output"
@@ -284,7 +286,7 @@ def run_pipeline(args):
     staging = Path(get_staging_root(ROOT))
     run_log = staging / "codex" / ("run-" + str(time.time_ns()) + ".json")
     report = {"status": "running", "stages": [], "backend_config": args.backend_config,
-              "image_model": "see image manifest" if args.router.uses("images_generations") else "tool-managed-unverified",
+              "image_model": "see image manifest" if args.router.uses("images_generations") or args.router.has_local_mesh() else "tool-managed-unverified",
               "input": {key: getattr(args, key) for key in
                         ("scene", "prompt", "npc", "demo", "from_stage", "to_stage", "duration",
                          "genre", "scene_profile", "style_reference", "hunyuan_backend", "weights")}}
@@ -320,7 +322,7 @@ def run_pipeline(args):
         try:
             if name == "meshes" and args.router.uses("hunyuan3d") and args.router.has_local_mesh():
                 module = asset_module()
-                assets = module.load_assets(module.load_json(module.DEFAULT_ASSET_PLAN))
+                assets = module.load_assets(module.load_json(args.asset_plan or module.DEFAULT_ASSET_PLAN))
                 if not needs_hunyuan(args.router.asset("mesh", a, bool(args.style_reference)) for a in assets):
                     command[0] = args.python
             context = CodexBridge(backend(args, entry["route"])) if "route" in entry else nullcontext()
@@ -348,6 +350,11 @@ def run_pipeline(args):
 
 
 def validate_run_inputs(args):
+    if 7 <= args.from_stage <= args.to_stage <= 8:
+        require_files([Path(args.asset_plan or asset_module().DEFAULT_ASSET_PLAN)])
+        return
+    if args.asset_plan:
+        raise ValueError("run --asset-plan is supported for stages 7 and 8 alone")
     if not args.scene or not args.prompt:
         raise ValueError("run requires --scene and --prompt (or use --dry-run)")
     require_files([Path(args.scene)])

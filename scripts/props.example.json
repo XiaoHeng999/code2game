@@ -1,0 +1,28 @@
+{
+  "assets": [
+    {
+      "asset_id": "treasure",
+      "asset_name": "Wooden Chest",
+      "generation_prompt_en": "A closed wooden chest with dark iron bands and a brass lock.",
+      "expected_size_meters": [0.8, 0.45, 0.45],
+      "flat_base_policy": "reject",
+      "expected_glb_path": "assets/generated_glb/adaptive_props/treasure.glb"
+    },
+    {
+      "asset_id": "reward",
+      "asset_name": "Gold Coin",
+      "generation_prompt_en": "A gold coin with a raised rim.",
+      "expected_size_meters": [0.25, 0.03, 0.25],
+      "flat_base_policy": "reject",
+      "expected_glb_path": "assets/generated_glb/adaptive_props/reward.glb"
+    },
+    {
+      "asset_id": "boulder",
+      "asset_name": "Rock",
+      "generation_prompt_en": "An irregular gray stone.",
+      "expected_size_meters": [1.5, 1.1, 0.8],
+      "flat_base_policy": "reject",
+      "expected_glb_path": "assets/generated_glb/adaptive_props/boulder.glb"
+    }
+  ]
+}
