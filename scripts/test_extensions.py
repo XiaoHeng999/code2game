@@ -54,3 +54,10 @@ class ExtensionTests(unittest.TestCase):
                   "Image.new('RGB',(64,64)).save(json.load(sys.stdin)['output'])")
         material = material_spec({"texture_command": [sys.executable, "-c", worker]}, self.root, self.root, {})
         self.assertTrue(Path(material["base_color_map"]).is_file())
+
+    def test_mesh_options(self):
+        from asset_finish import mesh_options
+        for bad in ({"ratio": 2}, {"lod_ratios": [.2, .9]}, {"quad_faces": 0}, {"collision": "bad"}):
+            with self.assertRaises(ValueError):
+                mesh_options(bad)
+        self.assertEqual(mesh_options({"collision": "box"}), {"collision": "box"})

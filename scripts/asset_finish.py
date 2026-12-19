@@ -36,17 +36,35 @@ def material_spec(spec, directory, job, asset):
     return result
 
 
+def mesh_options(options):
+    check_keys(options, ("ratio", "lod_ratios", "collision", "quad_faces"), "mesh processing")
+    ratio = options.get("ratio", 1)
+    lods = options.get("lod_ratios", [])
+    if not isinstance(lods, list) or any(type(v) not in (int, float) or not 0 < v <= 1 for v in [ratio, *lods]):
+        raise ValueError("Mesh ratios must be in (0, 1]")
+    if any(a <= b for a, b in zip([1, *lods], lods)):
+        raise ValueError("LOD ratios must decrease strictly from 1")
+    if options.get("collision") not in (None, "convex", "box"):
+        raise ValueError("collision must be convex or box")
+    if "quad_faces" in options and (type(options["quad_faces"]) is not int or options["quad_faces"] < 4):
+        raise ValueError("quad_faces must be an integer >= 4")
+    return options
+
+
 def finish_assets(args, module):
     from mesh_quality import inspect_glb_flat_base
 
     plan = deepcopy(module.load_json(args.asset_plan or module.DEFAULT_ASSET_PLAN))
     assets = module.load_assets(plan)
     config = args.router.finishing
-    check_keys(config, ("materials", "assignments"), "finishing")
+    check_keys(config, ("materials", "assignments", "mesh"), "finishing")
     materials = config.get("materials", {})
     assignments = config.get("assignments", {})
     if not isinstance(assignments, dict) or not isinstance(materials, dict):
         raise ValueError("Expected material and assignment dictionaries")
+    mesh = config.get("mesh", {})
+    if not isinstance(mesh, dict):
+        raise ValueError("Expected mesh settings per asset")
     root = module.OUTPUT_DIR / "finished"
     batch = root / uuid4().hex
     tasks = []
@@ -60,7 +78,11 @@ def finish_assets(args, module):
             if key not in materials:
                 raise ValueError(f"Unknown material: {key}")
             material = material_spec(materials[key], args.router.config_dir, job, asset)
-        tasks.append(dict(source=str(source), directory=str(job), material=material))
+        options = mesh_options(mesh.get(asset["asset_id"], mesh.get("*", {})))
+        if "quad_faces" in options and material is None:
+            raise ValueError("QuadriFlow needs a replacement material because it discards UVs")
+        tasks.append(dict(source=str(source), directory=str(job), material=material, mesh=options))
+        asset["mesh_options"] = options
         asset["expected_glb_path"] = str(job / "lod0.glb")
         asset["source_glb"] = str(source)
         asset["material_profile"] = key
@@ -76,6 +98,18 @@ def finish_assets(args, module):
         if not result["quality"]["passed"]:
             raise ValueError(f"Rejected derivative {path}: {result['quality']['issues']}")
         asset["finished_faces"] = result["face_count"]
+        options = asset["mesh_options"]
+        asset["lods"] = []
+        for i, ratio in enumerate(options.get("lod_ratios", []), 1):
+            lod = path.with_name(f"lod{i}.glb")
+            check = inspect_glb_flat_base(lod, asset, y_up=True)
+            if not check["quality"]["passed"]:
+                raise ValueError(f"Invalid LOD {lod}: {check['quality']['issues']}")
+            asset["lods"].append({"ratio": ratio, "path": str(lod), "faces": check["face_count"]})
+        if options.get("collision"):
+            collision = path.with_name("collision.glb")
+            check = inspect_glb_flat_base(collision, {"flat_base_policy": "allow"}, y_up=True)
+            asset["collision"] = {"kind": options["collision"], "path": str(collision), "faces": check["face_count"]}
     output = root / "asset_plan.json"
     tmp = batch / "asset_plan.json"
     tmp.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
