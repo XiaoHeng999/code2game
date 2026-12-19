@@ -159,8 +159,10 @@ def is_valid_glb(path):
     return path.exists() and path.is_file() and path.stat().st_size > 1024
 
 
-def enforce_glb_base_check(path, asset, y_up=False):
-    result = inspect_glb_flat_base(path, asset, y_up)
+def enforce_glb_base_check(path, asset, y_up=False, limits=None, record=None):
+    result = inspect_glb_flat_base(path, asset, y_up, limits)
+    if record is not None:
+        record["quality"] = result["quality"]
     log(
         "GLB_BASE_CHECK",
         asset["asset_id"],
@@ -180,6 +182,8 @@ def enforce_glb_base_check(path, asset, y_up=False):
             f"(projected_bottom_area_ratio={result['projected_bottom_area_ratio']}, "
             f"bottom_span_ratio={result['bottom_span_ratio']})"
         )
+    if not result["quality"]["passed"]:
+        raise RuntimeError("GLB failed quality limits: " + ", ".join(result["quality"]["issues"]))
     return result
 
 
@@ -761,7 +765,7 @@ def process_asset(generate_mesh, asset, args, manifest, route=None):
 
     if args.skip_existing and is_valid_glb(expected_glb_path):
         try:
-            entry["glb_base_check"] = enforce_glb_base_check(expected_glb_path, asset, local)
+            entry["glb_base_check"] = enforce_glb_base_check(expected_glb_path, asset, local, args.quality, entry)
         except Exception as exc:
             log("EXISTING_GLB_BASE_CHECK_FAILED", asset["asset_id"], f"{type(exc).__name__}: {exc}")
         else:
@@ -794,7 +798,7 @@ def process_asset(generate_mesh, asset, args, manifest, route=None):
 
         download_path = generate_mesh(asset, reference_image_path, args, entry, manifest)
         entry["export_download_path"] = str(download_path)
-        entry["glb_base_check"] = enforce_glb_base_check(download_path, asset, local)
+        entry["glb_base_check"] = enforce_glb_base_check(download_path, asset, local, args.quality, entry)
         copy_glb(download_path, expected_glb_path)
         entry["status"] = "success"
         entry["error"] = None
@@ -826,8 +830,9 @@ def hunyuan_generator():
     return generate
 
 
-def main(argv=None, generate_mesh=None, uses_hunyuan=True, routes=None):
+def main(argv=None, generate_mesh=None, uses_hunyuan=True, routes=None, quality=None):
     args = parse_args(argv)
+    args.quality = quality or {}
     if uses_hunyuan:
         set_safe_cache_env()
     ensure_dirs()
@@ -878,6 +883,7 @@ def main(argv=None, generate_mesh=None, uses_hunyuan=True, routes=None):
         generate_mesh = hunyuan_generator()
 
     manifest = new_manifest(args)
+    manifest["quality_limits"] = args.quality
     if not uses_hunyuan:
         for field in ("server", "hunyuan_backend", "hunyuan_repo", "model_path", "subfolder", "texgen_model_path"):
             manifest.pop(field, None)

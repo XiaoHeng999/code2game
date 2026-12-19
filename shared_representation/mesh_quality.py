@@ -1,7 +1,23 @@
 """Geometry inspection shared by asset retrieval, cache checks and generation."""
 
 
-def inspect_glb_flat_base(path, asset, y_up=False):
+def validate_limits(limits):
+    for key, value in limits.items():
+        if key in {"min_faces", "max_faces", "max_attempts"}:
+            valid = type(value) is int and value > 0
+        elif key == "max_degenerate_fraction":
+            valid = type(value) in (float, int) and 0 <= value <= 1
+        elif key == "require_watertight":
+            valid = type(value) is bool
+        else:
+            valid = False
+        if not valid:
+            raise ValueError(f"Invalid quality setting: {key}")
+    if limits.get("min_faces", 1) > limits.get("max_faces", float("inf")):
+        raise ValueError("min_faces exceeds max_faces")
+
+
+def inspect_glb_flat_base(path, asset, y_up=False, limits=None):
     """Detect one continuous unintended floor/base near the mesh minimum Z.
 
     Aggregate bottom area alone is not sufficient: four separated tire contact
@@ -14,6 +30,8 @@ def inspect_glb_flat_base(path, asset, y_up=False):
     except Exception as exc:
         raise RuntimeError(f"trimesh is required for GLB base inspection: {exc}") from exc
 
+    import numpy as np
+    limits = limits or {}
     loaded = trimesh.load(str(path), force="scene", process=False)
     if isinstance(loaded, trimesh.Scene):
         if not loaded.geometry:
@@ -24,6 +42,8 @@ def inspect_glb_flat_base(path, asset, y_up=False):
     if mesh is None or len(mesh.vertices) < 3 or len(mesh.faces) < 1:
         raise RuntimeError(f"GLB base inspection found an empty mesh: {path}")
 
+    if not np.isfinite(mesh.vertices).all():
+        raise ValueError("Non-finite vertex coordinates")
     if y_up:
         mesh.apply_transform(trimesh.transformations.rotation_matrix(1.5707963267948966, [1, 0, 0]))
     bounds = mesh.bounds
@@ -109,7 +129,22 @@ def inspect_glb_flat_base(path, asset, y_up=False):
     if policy not in {"allow", "reject"}:
         raise ValueError("flat_base_policy must be allow or reject for %s" % asset.get("asset_id"))
     rejected = bool(detected and policy == "reject")
+    issues = []
+    if rejected:
+        issues.append("probable unintended flat base")
+    if len(mesh.faces) < limits.get("min_faces", 1):
+        issues.append("below min_faces")
+    if len(mesh.faces) > limits.get("max_faces", float("inf")):
+        issues.append("above max_faces")
+    degenerate = float((face_areas <= 1e-14 * max(extents)**2).mean())
+    if degenerate > limits.get("max_degenerate_fraction", 1):
+        issues.append("above max_degenerate_fraction")
+    watertight = bool(mesh.is_watertight)
+    if limits.get("require_watertight") and not watertight:
+        issues.append("mesh is not watertight")
     return {
+        "quality": {"passed": not issues, "issues": issues, "watertight": watertight,
+                    "degenerate_fraction": degenerate, "up_axis": "Y" if y_up else "Z"},
         "checked": True,
         "policy": policy,
         "policy_reason": str(asset.get("flat_base_reason") or "legacy default: reject unintended flat base"),

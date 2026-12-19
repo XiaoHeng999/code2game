@@ -97,3 +97,16 @@ class AdaptiveTests(unittest.TestCase):
             self.assertEqual(len(plan["mesh"]["excluded_files"]), 1)
             self.assertEqual(router.plan(dict(asset, style="modern"))["mesh"]["provider"], "procedural")
             self.assertEqual(router.plan(asset, references=True)["mesh"]["provider"], "hunyuan3d")
+
+    def test_quality_limits(self):
+        from mesh_quality import inspect_glb_flat_base
+        from procedural_mesh import generate_prop
+        with tempfile.TemporaryDirectory() as folder:
+            path = generate_prop(Path(folder), "sphere", {})
+            result = inspect_glb_flat_base(path, {}, True, {"max_faces": 20})
+            self.assertEqual(result["quality"]["issues"], ["above max_faces"])
+            self.assertTrue(result["quality"]["watertight"])
+            self.assertEqual(result["quality"]["degenerate_fraction"], 0)
+        for limits in [{"min_faces": 50, "max_faces": 5}, {"max_attempts": 0}, {"max_degenerate_fraction": 2}]:
+            with self.assertRaises(ValueError):
+                self.router(quality=limits)

@@ -200,7 +200,7 @@ def generate_meshes(args):
 
         context = patch.object(huggingface_hub, "snapshot_download", local_snapshot)
     with context:
-        module.main(argv, generate_mesh, uses_hunyuan, routes)
+        module.main(argv, generate_mesh, uses_hunyuan, routes, args.router.quality)
     require_files([module.resolve_project_path(asset["expected_glb_path"]) for asset in assets])
 
 

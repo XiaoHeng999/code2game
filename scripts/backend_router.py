@@ -6,6 +6,7 @@ import os
 
 from backend_registry import BackendRegistry, DEFAULTS, KINDS, check_keys
 from asset_library import AssetLibrary
+from mesh_quality import validate_limits
 from procedural_mesh import match_shape
 from difficulty import LEVELS, estimate, asset_level
 
@@ -25,7 +26,7 @@ def classify_stage(stage, prompt):
 class Router:
     def __init__(self, path=None):
         config = json.loads(Path(path).read_text(encoding="utf-8")) if path else {}
-        check_keys(config, ("providers", "routes", "stages", "assets", "policy"), "backend config")
+        check_keys(config, ("providers", "routes", "stages", "assets", "policy", "quality"), "backend config")
         for section, value in config.items():
             if not isinstance(value, dict):
                 raise ValueError(f"{section} must be an object")
@@ -34,6 +35,8 @@ class Router:
         self.config_dir = Path(path).resolve().parent if path else Path.cwd()
         self.libraries = {}
 
+        self.quality = config.get("quality", {})
+        validate_limits(self.quality)
         policy = config.get("policy", {})
         check_keys(policy, ("weights", "ratings"), "policy")
         self.weights = policy.get("weights", {})
@@ -93,7 +96,7 @@ class Router:
         if spec["kind"] == "library":
             if name not in self.libraries:
                 self.libraries[name] = AssetLibrary(self.config_dir / spec["catalog"])
-            return self.libraries[name].lookup(asset)
+            return self.libraries[name].lookup(asset, self.quality)
         if spec["kind"] == "procedural":
             shape = match_shape(asset, estimate(asset))
             return {"shape": shape} if shape else {"rejected": "no compatible static prop"}

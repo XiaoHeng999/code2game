@@ -33,7 +33,7 @@ class AssetLibrary:
                     raise ValueError("Expected nonempty asset name or alias")
                 self.index[normalize(key)].append((entry, source))
 
-    def lookup(self, asset):
+    def lookup(self, asset, quality):
         matches = self.index.get(normalize(asset["asset_name"]), ())
         rejected = []
         for item, path in matches:
@@ -47,9 +47,9 @@ class AssetLibrary:
                 with path.open("rb") as stream:
                     if stream.read(4) != b"glTF":
                         raise ValueError("bad header")
-                check = inspect_glb_flat_base(path, asset, y_up=True)
-                if check["rejected"]:
-                    raise ValueError("unintended base")
+                check = inspect_glb_flat_base(path, asset, y_up=True, limits=quality)
+                if not check["quality"]["passed"]:
+                    raise ValueError(", ".join(check["quality"]["issues"]))
             except Exception as exc:
                 rejected.append(f"{path.name}: {exc}")
                 continue
