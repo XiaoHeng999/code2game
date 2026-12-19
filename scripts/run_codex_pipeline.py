@@ -203,6 +203,8 @@ def generate_meshes(args):
     with context:
         module.main(argv, generate_mesh, uses_hunyuan, routes, args.router.quality, args.router.history)
     require_files([module.resolve_project_path(asset["expected_glb_path"]) for asset in assets])
+    if args.router.finishing:
+        finish_assets(args, module)
 
 
 def stage_commands(args):
@@ -239,6 +241,14 @@ def stage_commands(args):
     mesh_cmd = [mesh_python, str(Path(__file__).resolve()), "meshes", *worker_common,
                 "--hunyuan-backend", args.hunyuan_backend, "--hunyuan-server", args.hunyuan_server,
                 "--hunyuan-repo", args.hunyuan_repo, "--weights", args.weights]
+    mesh_outputs = [staging / "asset_generation/asset_generation_manifest.json"]
+    stage_plan = plan
+    stage_options = []
+    if args.router.finishing:
+        mesh_cmd += ["--blender", args.blender]
+        stage_plan = staging / "asset_generation/finished/asset_plan.json"
+        mesh_outputs.append(stage_plan)
+        stage_options = ["--asset_plan", stage_plan]
     for reference in args.style_reference:
         mesh_cmd += ["--style-reference", str(Path(reference).resolve())]
     if args.skip_existing:
@@ -264,11 +274,11 @@ def stage_commands(args):
          [packet / "gameplay_placement_plan.json"]),
         ("asset_plan", python("game_realization/asset_instantiation/run_asset_realization.py", "--user_prompt", args.prompt), [plan]),
         ("reference_images", image_cmd, [staging / "asset_generation/codex_image_manifest.json"]),
-        ("meshes", mesh_cmd, [staging / "asset_generation/asset_generation_manifest.json"]),
-        ("stage_assets", blender("game_realization/asset_instantiation/stage_gameplay_assets.py", scene, "--", "--scene_blend", scene), [staged]),
+        ("meshes", mesh_cmd, mesh_outputs),
+        ("stage_assets", blender("game_realization/asset_instantiation/stage_gameplay_assets.py", scene, "--", "--scene_blend", scene, *stage_options), [staged]),
         ("stage_npc", blender("game_realization/asset_instantiation/stage_gameplay_npc.py", staged, "--", "--scene_blend", staged, "--output_blend", staged, "--npc_fbx", npc, "--npc_height_m", args.npc_height, "--npc_yaw_offset_degrees", args.npc_yaw),
          [staging / "npc_staging/npc_staging_report.json"]),
-        ("gameplay_path", python("gameplay_logic/build_gameplay_path.py", "--placement_plan", packet / "gameplay_placement_plan.json", "--asset_plan", plan, "--output", path, "--genre", args.genre), [path]),
+        ("gameplay_path", python("gameplay_logic/build_gameplay_path.py", "--placement_plan", packet / "gameplay_placement_plan.json", "--asset_plan", stage_plan, "--output", path, "--genre", args.genre), [path]),
         ("render", blender("gameplay_logic/stage_gameplay.py", staged, "--", "--scene_blend", staged, "--gameplay_path", path, "--output_dir", output, "--render_video"),
          [output / "gaming_world.blend", output / "gameplay.mp4"]),
     ]

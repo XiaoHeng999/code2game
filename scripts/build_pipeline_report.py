@@ -20,7 +20,7 @@ STAGES = [
     ("位置规划", [P+"placement_candidates.json", P+"game_rule_plan.json"], [P+"gameplay_placement*", P+"placement_context_report.json"]),
     ("资产规划", [P+"gameplay_placement_plan.json", P+"game_rule_plan.json"], ["asset_realization/*"]),
     ("参考图生成", ["asset_realization/asset_plan.json"], ["asset_generation/codex_image_manifest.json", "asset_generation/reference_images/*"]),
-    ("3D 生成", ["asset_realization/asset_plan.json", "asset_generation/reference_images/*"], ["asset_generation/asset_generation_manifest.json", "asset_generation/hunyuan_raw/*"]),
+    ("3D 生成", ["asset_realization/asset_plan.json", "asset_generation/reference_images/*"], ["asset_generation/asset_generation_manifest.json", "asset_generation/finished/asset_plan.json", "asset_generation/hunyuan_raw/*"]),
     ("场景装配", ["asset_realization/asset_plan.json", P+"gameplay_placement_plan.json"], ["staged_scene.blend", "asset_placement/**/*.json", "asset_placement/**/*.png"]),
     ("角色装配", ["staged_scene.blend"], ["npc_staging/**/*", "staged_scene.blend"]),
     ("路径编排", [P+"gameplay_placement_plan.json", "asset_realization/asset_plan.json"], ["gameplay_path/*"]),
@@ -44,7 +44,7 @@ def files(run, patterns):
 def stage_files(run, number, direction, command=()):
     result = files(run, STAGES[number-1][1 if direction == "inputs" else 2])
     if direction == "inputs":
-        for flag in ("-b", "--scene_blend", "--npc_fbx", "--profile", "--style-reference", "--asset-plan"):
+        for flag in ("-b", "--scene_blend", "--npc_fbx", "--profile", "--style-reference", "--asset-plan", "--asset_plan"):
             for i, arg in enumerate(command[:-1]):
                 if arg == flag and Path(command[i+1]).is_file():
                     result.append(Path(command[i+1]).resolve())

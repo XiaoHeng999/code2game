@@ -61,3 +61,14 @@ class ExtensionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 mesh_options(bad)
         self.assertEqual(mesh_options({"collision": "box"}), {"collision": "box"})
+
+    def test_finished_plan_drives_staging(self):
+        from unittest.mock import patch
+        import run_codex_pipeline as runner
+        self.config.write_text(json.dumps({"finishing": {"mesh": {"*": {"collision": "box"}}}}))
+        with patch("sys.argv", ["runner", "run", "--backend-config", str(self.config)]):
+            stages = runner.stage_commands(runner.parse_args())
+        plan = stages[7][2][-1]
+        self.assertEqual(plan.parent.name, "finished")
+        self.assertIn(str(plan), stages[8][1])
+        self.assertIn(str(plan), stages[10][1])
