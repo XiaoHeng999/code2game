@@ -5,6 +5,7 @@ import re
 import os
 
 from backend_registry import BackendRegistry, DEFAULTS, KINDS, check_keys
+from procedural_mesh import match_shape
 from difficulty import LEVELS, estimate, asset_level
 
 STAGES = ("scene_understanding", "rules", "placements", "asset_plan")
@@ -78,9 +79,17 @@ class Router:
     def uses(self, kind):
         return any(self.providers[n]["kind"] == kind for n in self.active_names())
 
+    def has_local_mesh(self):
+        return any(KINDS[self.providers[n]["kind"]].local_geometry for n in self.active_names())
+
     def assess(self, name, asset, references, alternatives):
         spec = self.providers[name]
         kind = KINDS[spec["kind"]]
+        if references and kind.local_geometry:
+            return {"rejected": "local geometry cannot transfer a style reference"}
+        if spec["kind"] == "procedural":
+            shape = match_shape(asset, estimate(asset))
+            return {"shape": shape} if shape else {"rejected": "no compatible static prop"}
         if references and kind.task == "image" and not kind.supports_references:
             return {"rejected": "style-reference unsupported"}
         if alternatives and any(k in spec and not os.environ.get(spec[k]) for k in ("base_url_env", "api_key_env")):
@@ -99,6 +108,8 @@ class Router:
         evaluations = []
         for name in names:
             info = self.assess(name, asset, references, len(names) > 1)
+            if name == "procedural" and level != "simple":
+                info = {"rejected": "requires simple mesh difficulty"}
             evaluations.append({"provider": name, "score": self.score(name), **info})
         eligible = [item for item in evaluations if "rejected" not in item]
         if not eligible:
@@ -117,4 +128,13 @@ class Router:
         level, reason = asset_level(task, asset, dimensions)
         if "difficulty" in override:
             level, reason = override["difficulty"], "configured difficulty"
-        return dict(self.decision(task, level, reason, override.get(task), asset, references), dimensions=dimensions)
+        route = self.decision(task, level, reason, override.get(task), asset, references)
+        route["dimensions"] = dimensions
+        if task == "mesh":
+            route["requires_image"] = KINDS[route["kind"]].requires_image
+        return route
+
+    def plan(self, asset, references=False):
+        mesh = self.asset("mesh", asset, references)
+        image = self.asset("image", asset, references) if mesh["requires_image"] else None
+        return {"asset_id": asset["asset_id"], "mesh": mesh, "image": image}

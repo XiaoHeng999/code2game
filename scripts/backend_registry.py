@@ -2,7 +2,7 @@
 from dataclasses import dataclass, asdict
 
 DEFAULTS = {"agent": "codex", "image": "codex_native_image", "mesh": "hunyuan3d"}
-BUILTINS = {name: {"kind": name} for name in DEFAULTS.values()}
+BUILTINS = {name: {"kind": name} for name in (*DEFAULTS.values(), "procedural")}
 
 
 @dataclass(frozen=True)
@@ -19,6 +19,7 @@ KINDS = {
     "codex_native_image": BackendKind("image", supports_references=True),
     "images_generations": BackendKind("image"),
     "hunyuan3d": BackendKind("mesh", requires_image=True),
+    "procedural": BackendKind("mesh", local_geometry=True),
     "mesh_command": BackendKind("mesh", requires_image=True),
     "placeholder": BackendKind("unavailable"),
 }

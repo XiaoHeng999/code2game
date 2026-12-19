@@ -158,7 +158,7 @@ def is_valid_glb(path):
     return path.exists() and path.is_file() and path.stat().st_size > 1024
 
 
-def inspect_glb_flat_base(path, asset):
+def inspect_glb_flat_base(path, asset, y_up=False):
     """Detect one continuous unintended floor/base near the mesh minimum Z.
 
     Aggregate bottom area alone is not sufficient: four separated tire contact
@@ -181,6 +181,8 @@ def inspect_glb_flat_base(path, asset):
     if mesh is None or len(mesh.vertices) < 3 or len(mesh.faces) < 1:
         raise RuntimeError(f"GLB base inspection found an empty mesh: {path}")
 
+    if y_up:
+        mesh.apply_transform(trimesh.transformations.rotation_matrix(1.5707963267948966, [1, 0, 0]))
     bounds = mesh.bounds
     extents = bounds[1] - bounds[0]
     width = float(extents[0])
@@ -286,8 +288,8 @@ def inspect_glb_flat_base(path, asset):
     }
 
 
-def enforce_glb_base_check(path, asset):
-    result = inspect_glb_flat_base(path, asset)
+def enforce_glb_base_check(path, asset, y_up=False):
+    result = inspect_glb_flat_base(path, asset, y_up)
     log(
         "GLB_BASE_CHECK",
         asset["asset_id"],
@@ -872,17 +874,22 @@ def generate_hunyuan_mesh(backend, asset, reference_image_path, args, entry, man
     return download_path
 
 
-def process_asset(generate_mesh, asset, args, manifest):
+def process_asset(generate_mesh, asset, args, manifest, route=None):
     asset_id = sanitize_filename(asset["asset_id"])
     asset_name = sanitize_filename(asset["asset_name"])
     reference_image_path = REFERENCE_IMAGE_DIR / f"{asset_id}_{asset_name}.png"
     expected_glb_path = resolve_project_path(asset["expected_glb_path"])
     entry = manifest_entry(asset, reference_image_path, expected_glb_path)
+    local = route is not None and not route["requires_image"]
+    if route:
+        entry["route"] = route
+    if local:
+        entry["reference_image_path"] = None
     manifest["assets"].append(entry)
 
     if args.skip_existing and is_valid_glb(expected_glb_path):
         try:
-            entry["glb_base_check"] = enforce_glb_base_check(expected_glb_path, asset)
+            entry["glb_base_check"] = enforce_glb_base_check(expected_glb_path, asset, local)
         except Exception as exc:
             log("EXISTING_GLB_BASE_CHECK_FAILED", asset["asset_id"], f"{type(exc).__name__}: {exc}")
         else:
@@ -893,7 +900,9 @@ def process_asset(generate_mesh, asset, args, manifest):
             return
 
     try:
-        if args.reuse_reference_images and is_valid_reference_image(reference_image_path):
+        if local:
+            image_result = {"source": "not_required"}
+        elif args.reuse_reference_images and is_valid_reference_image(reference_image_path):
             log("REUSE_REFERENCE_IMAGE", asset["asset_id"], reference_image_path)
             image_result = {"source": "existing_file", "path": str(reference_image_path)}
         elif args.t2i_backend == "existing_reference_images":
@@ -913,7 +922,7 @@ def process_asset(generate_mesh, asset, args, manifest):
 
         download_path = generate_mesh(asset, reference_image_path, args, entry, manifest)
         entry["export_download_path"] = str(download_path)
-        entry["glb_base_check"] = enforce_glb_base_check(download_path, asset)
+        entry["glb_base_check"] = enforce_glb_base_check(download_path, asset, local)
         copy_glb(download_path, expected_glb_path)
         entry["status"] = "success"
         entry["error"] = None
@@ -945,7 +954,7 @@ def hunyuan_generator():
     return generate
 
 
-def main(argv=None, generate_mesh=None, uses_hunyuan=True):
+def main(argv=None, generate_mesh=None, uses_hunyuan=True, routes=None):
     args = parse_args(argv)
     if uses_hunyuan:
         set_safe_cache_env()
@@ -1008,7 +1017,7 @@ def main(argv=None, generate_mesh=None, uses_hunyuan=True):
     write_manifest(manifest)
 
     for asset in selected_assets:
-        process_asset(generate_mesh, asset, args, manifest)
+        process_asset(generate_mesh, asset, args, manifest, routes[asset["asset_id"]] if routes else None)
         time.sleep(0.2)
 
     success_count = sum(1 for item in manifest["assets"] if item["status"] == "success")

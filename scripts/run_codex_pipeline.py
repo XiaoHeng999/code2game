@@ -14,6 +14,7 @@ from contextlib import nullcontext
 from unittest.mock import patch
 
 from codex_backend import CodexBridge
+from procedural_mesh import generate_prop
 from backend_adapters import make_backend, command_mesh
 from backend_router import Router, STAGES
 from build_pipeline_report import refresh as refresh_html_report, snapshot as snapshot_stage
@@ -81,9 +82,7 @@ def preview_routes(args):
     plan = Path(args.asset_plan or module.DEFAULT_ASSET_PLAN)
     if args.asset_plan or plan.exists():
         for asset in module.load_assets(module.load_json(plan)):
-            result["assets"].append({"asset_id": asset["asset_id"],
-                                     "image": args.router.asset("image", asset, bool(args.style_reference)),
-                                     "mesh": args.router.asset("mesh", asset)})
+            result["assets"].append(args.router.plan(asset, bool(args.style_reference)))
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
@@ -104,17 +103,20 @@ def generate_images(args):
     images = reference_paths(module, assets)
     manifest_path = module.OUTPUT_DIR / "codex_image_manifest.json"
     manifest = {"provider": "codex_native_image", "model": "tool-managed-unverified", "assets": []}
-    if any(args.router.asset("image", a, bool(args.style_reference))["kind"] != "codex_native_image" for a in assets):
+    plans = [args.router.plan(a, bool(args.style_reference)) for a in assets]
+    if any(not p["image"] or p["image"]["kind"] != "codex_native_image" for p in plans):
         manifest.update(provider="routed", model="see assets")
     write_json(manifest_path, manifest)
-    for asset, image in zip(assets, images):
-        if args.reuse_images and image.is_file():
+    for asset, image, plan in zip(assets, images, plans):
+        route = plan["image"]
+        if not route:
+            entry = {"asset_id": asset["asset_id"], "status": "not_required", "mesh_route": plan["mesh"]}
+        elif args.reuse_images and image.is_file():
             with Image.open(image) as loaded:
                 loaded.verify()
             entry = {"asset_id": asset["asset_id"], "status": "reused_unverified_provenance", "path": str(image)}
         else:
             print(f"Generating reference image: {asset['asset_id']}", flush=True)
-            route = args.router.asset("image", asset, bool(args.style_reference))
             generator = backend(args, route, "images", image=True)
             entry = {"asset_id": asset["asset_id"], "status": "running", "route": route}
             manifest["assets"].append(entry)
@@ -138,7 +140,12 @@ def generate_meshes(args):
     module = asset_module()
     plan_path = Path(args.asset_plan or module.DEFAULT_ASSET_PLAN)
     assets = module.load_assets(module.load_json(plan_path))
-    for image in reference_paths(module, assets):
+    routes = {a["asset_id"]: args.router.asset("mesh", a, bool(args.style_reference)) for a in assets}
+    if len(routes) != len(assets):
+        raise ValueError("Duplicate asset_id in asset plan")
+    for asset, image in zip(assets, reference_paths(module, assets)):
+        if not routes[asset["asset_id"]]["requires_image"]:
+            continue
         require_files([image])
         with Image.open(image) as loaded:
             loaded.verify()
@@ -146,10 +153,12 @@ def generate_meshes(args):
             raise ValueError(f"Reference image fails legacy preflight: {image}")
 
     hunyuan = module.hunyuan_generator()
-    uses_hunyuan = any(args.router.asset("mesh", a)["kind"] == "hunyuan3d" for a in assets)
+    uses_hunyuan = any(r["kind"] == "hunyuan3d" for r in routes.values())
 
     def generate_mesh(asset, reference, options, entry, manifest):
-        route = entry["route"] = args.router.asset("mesh", asset)
+        route = entry["route"]
+        if route["kind"] == "procedural":
+            return generate_prop(module.OUTPUT_DIR / "mesh_jobs", route["shape"], asset)
         spec = args.router.providers[route["provider"]]
         if route["kind"] == "mesh_command":
             return command_mesh(spec, module.OUTPUT_DIR / "mesh_jobs", asset, reference)
@@ -189,7 +198,7 @@ def generate_meshes(args):
 
         context = patch.object(huggingface_hub, "snapshot_download", local_snapshot)
     with context:
-        module.main(argv, generate_mesh, uses_hunyuan)
+        module.main(argv, generate_mesh, uses_hunyuan, routes)
     require_files([module.resolve_project_path(asset["expected_glb_path"]) for asset in assets])
 
 
@@ -225,6 +234,8 @@ def stage_commands(args):
     mesh_cmd = [mesh_python, str(Path(__file__).resolve()), "meshes", *worker_common,
                 "--hunyuan-backend", args.hunyuan_backend, "--hunyuan-server", args.hunyuan_server,
                 "--hunyuan-repo", args.hunyuan_repo, "--weights", args.weights]
+    for reference in args.style_reference:
+        mesh_cmd += ["--style-reference", str(Path(reference).resolve())]
     if args.skip_existing:
         mesh_cmd.append("--skip-existing")
     candidate_cmd = blender("game_realization/element_placement/extract_placement_candidates.py", scene, "--", "--blend", scene)
@@ -305,6 +316,11 @@ def run_pipeline(args):
         stage_log = run_log.with_name(f"{run_log.stem}-{index:02d}-{name}.log")
         entry["log"] = str(stage_log)
         try:
+            if name == "meshes" and args.router.uses("hunyuan3d") and args.router.has_local_mesh():
+                module = asset_module()
+                assets = module.load_assets(module.load_json(module.DEFAULT_ASSET_PLAN))
+                if not any(args.router.asset("mesh", a, bool(args.style_reference))["kind"] == "hunyuan3d" for a in assets):
+                    command[0] = args.python
             context = CodexBridge(backend(args, entry["route"])) if "route" in entry else nullcontext()
             with context as bridge, stage_log.open("w") as log:
                 subprocess.run(command, cwd=ROOT, env=bridge.environment(env) if bridge else env,

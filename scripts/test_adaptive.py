@@ -53,3 +53,29 @@ class AdaptiveTests(unittest.TestCase):
                 self.assertAlmostEqual(mesh.bounds[0, 1], 0, places=5)
                 self.assertEqual(mesh.extents.round(4).tolist(), [2, 3, 1])
                 self.assertEqual(mesh.visual.kind, "vertex")
+
+    def test_local_batch_needs_no_image_or_gpu(self):
+        import subprocess
+        import sys
+        from procedural_mesh import SHAPES
+        scripts = Path(__file__).parent
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            assets = [dict(asset_id=s, asset_name=s, generation_prompt_en=s,
+                           expected_glb_path=str(root / (s + ".glb")),
+                           flat_base_policy="allow" if s in ("box", "cylinder") else "reject")
+                      for s in SHAPES]
+            plan = root / "plan.json"
+            plan.write_text(json.dumps({"assets": assets}))
+            for command in ("images", "meshes"):
+                child = subprocess.run([sys.executable, str(scripts / "run_codex_pipeline.py"), command,
+                                        "--backend-config", str(scripts / "backends.adaptive.json"),
+                                        "--codex", "unused", "--asset-plan", str(plan)],
+                                       env=dict(os.environ, CODE2WORLDS_ROOT=folder), text=True, capture_output=True)
+                self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
+            out = root / "output/game_staging/codex_demo/asset_generation"
+            images = json.loads((out / "codex_image_manifest.json").read_text())
+            self.assertTrue(all(e["status"] == "not_required" for e in images["assets"]))
+            result = json.loads((out / "asset_generation_manifest.json").read_text())
+            self.assertEqual(len(result["assets"]), len(assets))
+            self.assertTrue(all(e["status"] == "success" for e in result["assets"]))

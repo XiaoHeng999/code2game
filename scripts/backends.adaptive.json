@@ -1,0 +1,19 @@
+{
+  "providers": {
+    "detail": {"kind": "hunyuan3d", "steps": 40}
+  },
+  "routes": {
+    "mesh": {
+      "simple": ["procedural", "hunyuan3d"],
+      "standard": "hunyuan3d",
+      "complex": "detail"
+    }
+  },
+  "policy": {
+    "weights": {"cost": 0.5, "latency": 0.3, "quality": 0.2},
+    "ratings": {
+      "procedural": {"cost": 0.0, "latency": 0.05, "quality": 0.5},
+      "hunyuan3d": {"cost": 0.6, "latency": 0.7, "quality": 0.8}
+    }
+  }
+}
