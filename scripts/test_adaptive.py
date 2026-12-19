@@ -110,3 +110,38 @@ class AdaptiveTests(unittest.TestCase):
         for limits in [{"min_faces": 50, "max_faces": 5}, {"max_attempts": 0}, {"max_degenerate_fraction": 2}]:
             with self.assertRaises(ValueError):
                 self.router(quality=limits)
+
+    def test_retry_only_after_quality_rejection(self):
+        import subprocess
+        import sys
+        from procedural_mesh import generate_prop
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            glb = generate_prop(root, "sphere", {})
+            (root / "catalog.json").write_text(json.dumps([{"name": "chest", "path": str(glb)}]))
+            config = {"providers": {"stock": {"kind": "library", "catalog": "catalog.json"}},
+                      "routes": {"mesh": {"simple": ["procedural", "hunyuan3d", "stock"]}},
+                      "quality": {"min_faces": 500, "max_attempts": 2}}
+            config_path = root / "config.json"
+            config_path.write_text(json.dumps(config))
+            dest = root / "result.glb"
+            plan = root / "plan.json"
+            asset = dict(asset_id="x", asset_name="chest", generation_prompt_en="chest", expected_glb_path=str(dest))
+            plan.write_text(json.dumps({"assets": [asset]}))
+            command = [sys.executable, str(Path(__file__).with_name("run_codex_pipeline.py")), "meshes",
+                       "--asset-plan", str(plan), "--backend-config", str(config_path)]
+            child = subprocess.run(command, env=dict(os.environ, CODE2WORLDS_ROOT=folder),
+                                   text=True, capture_output=True)
+            self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
+            manifest = root / "output/game_staging/codex_demo/asset_generation/asset_generation_manifest.json"
+            entry = json.loads(manifest.read_text())["assets"][0]
+            self.assertEqual([a["provider"] for a in entry["attempts"]], ["procedural", "stock"])
+            self.assertEqual(entry["attempts"][0]["quality"]["issues"], ["below min_faces"])
+            self.assertTrue(entry["quality"]["passed"])
+            self.assertEqual(dest.read_bytes(), glb.read_bytes())
+            config["quality"]["max_attempts"] = 1
+            config_path.write_text(json.dumps(config))
+            child = subprocess.run(command, env=dict(os.environ, CODE2WORLDS_ROOT=folder), capture_output=True)
+            self.assertNotEqual(child.returncode, 0)
+            self.assertEqual(dest.read_bytes(), glb.read_bytes())
+            self.assertEqual(len(json.loads(manifest.read_text())["assets"][0]["attempts"]), 1)

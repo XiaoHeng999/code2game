@@ -16,7 +16,7 @@ from unittest.mock import patch
 from codex_backend import CodexBridge
 from procedural_mesh import generate_prop
 from backend_adapters import make_backend, command_mesh
-from backend_router import Router, STAGES
+from backend_router import Router, STAGES, needs_hunyuan
 from build_pipeline_report import refresh as refresh_html_report, snapshot as snapshot_stage
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -153,7 +153,7 @@ def generate_meshes(args):
             raise ValueError(f"Reference image fails legacy preflight: {image}")
 
     hunyuan = module.hunyuan_generator()
-    uses_hunyuan = any(r["kind"] == "hunyuan3d" for r in routes.values())
+    uses_hunyuan = needs_hunyuan(routes.values())
 
     def generate_mesh(asset, reference, options, entry, manifest):
         route = entry["route"]
@@ -321,7 +321,7 @@ def run_pipeline(args):
             if name == "meshes" and args.router.uses("hunyuan3d") and args.router.has_local_mesh():
                 module = asset_module()
                 assets = module.load_assets(module.load_json(module.DEFAULT_ASSET_PLAN))
-                if not any(args.router.asset("mesh", a, bool(args.style_reference))["kind"] == "hunyuan3d" for a in assets):
+                if not needs_hunyuan(args.router.asset("mesh", a, bool(args.style_reference)) for a in assets):
                     command[0] = args.python
             context = CodexBridge(backend(args, entry["route"])) if "route" in entry else nullcontext()
             with context as bridge, stage_log.open("w") as log:

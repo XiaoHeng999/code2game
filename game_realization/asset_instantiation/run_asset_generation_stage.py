@@ -159,6 +159,10 @@ def is_valid_glb(path):
     return path.exists() and path.is_file() and path.stat().st_size > 1024
 
 
+class QualityError(RuntimeError):
+    """A readable mesh missed a quality threshold."""
+
+
 def enforce_glb_base_check(path, asset, y_up=False, limits=None, record=None):
     result = inspect_glb_flat_base(path, asset, y_up, limits)
     if record is not None:
@@ -177,13 +181,13 @@ def enforce_glb_base_check(path, asset, y_up=False, limits=None, record=None):
         f"largest_component_span={result['largest_component_span_ratio']}",
     )
     if result["rejected"]:
-        raise RuntimeError(
+        raise QualityError(
             "probable unintended flat base detected in GLB "
             f"(projected_bottom_area_ratio={result['projected_bottom_area_ratio']}, "
             f"bottom_span_ratio={result['bottom_span_ratio']})"
         )
     if not result["quality"]["passed"]:
-        raise RuntimeError("GLB failed quality limits: " + ", ".join(result["quality"]["issues"]))
+        raise QualityError("GLB failed quality limits: " + ", ".join(result["quality"]["issues"]))
     return result
 
 
@@ -796,9 +800,35 @@ def process_asset(generate_mesh, asset, args, manifest, route=None):
             log("REFERENCE_IMAGE_READY", asset["asset_id"], reference_image_path)
             return
 
-        download_path = generate_mesh(asset, reference_image_path, args, entry, manifest)
-        entry["export_download_path"] = str(download_path)
-        entry["glb_base_check"] = enforce_glb_base_check(download_path, asset, local, args.quality, entry)
+        choices = [route]
+        if route:
+            for retry in route["retries"]:
+                choices.append({**retry, "difficulty": route["difficulty"], "dimensions": route["dimensions"],
+                                "requires_image": route["requires_image"], "reason": "quality retry"})
+        entry["attempts"] = []
+        for index, choice in enumerate(choices):
+            if choice:
+                entry["route"] = choice
+            attempt = {"provider": choice["provider"] if choice else "hunyuan3d"}
+            entry["attempts"].append(attempt)
+            write_manifest(manifest)
+            download_path = generate_mesh(asset, reference_image_path, args, entry, manifest)
+            attempt["path"] = str(download_path)
+            try:
+                check = enforce_glb_base_check(download_path, asset, local, args.quality, attempt)
+            except QualityError as exc:
+                attempt["error"] = str(exc)
+                if index + 1 == len(choices):
+                    entry["quality"] = attempt["quality"]
+                    raise
+                log("MESH_QUALITY_RETRY", asset["asset_id"], str(exc))
+                for key in ("hunyuan_file_out", "hunyuan_file_out2", "seed", "mesh_stats"):
+                    entry.pop(key, None)
+                continue
+            entry["quality"] = attempt["quality"]
+            entry["glb_base_check"] = check
+            entry["export_download_path"] = str(download_path)
+            break
         copy_glb(download_path, expected_glb_path)
         entry["status"] = "success"
         entry["error"] = None

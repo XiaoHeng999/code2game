@@ -61,6 +61,8 @@ class Router:
                     raise ValueError(f"Empty route: {task}.{level}")
                 for name in candidates:
                     self.registry.validate(task, name)
+                if len(set(candidates)) != len(candidates):
+                    raise ValueError(f"Duplicate candidate: {task}.{level}")
                 self.routes[task][level] = candidates
         self.stages = config.get("stages", {})
         check_keys(self.stages, STAGES, "stages")
@@ -142,9 +144,21 @@ class Router:
         route["dimensions"] = dimensions
         if task == "mesh":
             route["requires_image"] = KINDS[route["kind"]].requires_image
+            retries = []
+            for item in sorted(route["candidates"], key=lambda x: -x["score"]):
+                if "rejected" in item or item["provider"] == route["provider"]:
+                    continue
+                kind = self.providers[item["provider"]]["kind"]
+                if KINDS[kind].requires_image == route["requires_image"]:
+                    retries.append({**item, "kind": kind})
+            route["retries"] = retries[:self.quality.get("max_attempts", 1) - 1]
         return route
 
     def plan(self, asset, references=False):
         mesh = self.asset("mesh", asset, references)
         image = self.asset("image", asset, references) if mesh["requires_image"] else None
         return {"asset_id": asset["asset_id"], "mesh": mesh, "image": image}
+
+
+def needs_hunyuan(routes):
+    return any(choice["kind"] == "hunyuan3d" for route in routes for choice in (route, *route["retries"]))
