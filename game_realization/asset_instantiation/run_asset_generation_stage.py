@@ -58,7 +58,7 @@ DINO_V2_MODEL_PATH = os.environ.get(
 )
 
 
-def parse_args():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--asset_plan", default=str(DEFAULT_ASSET_PLAN))
     parser.add_argument("--server", default="http://127.0.0.1:8080")
@@ -83,7 +83,7 @@ def parse_args():
     parser.add_argument("--tex_max_num_view", type=int, default=6)
     parser.add_argument("--reduce_face", action="store_true")
     parser.add_argument("--target_face_num", type=int, default=50000)
-    return parser.parse_args()
+    return parser.parse_args(argv)
 
 
 def set_safe_cache_env():
@@ -791,7 +791,7 @@ def run_hunyuan_export_backend(backend, file_out, file_out2, args):
 def copy_glb(download_path, expected_glb_path):
     source = Path(download_path)
     if not source.exists():
-        raise RuntimeError(f"Hunyuan export download path does not exist: {source}")
+        raise RuntimeError(f"Mesh export download path does not exist: {source}")
     expected_glb_path.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source, expected_glb_path)
     if not is_valid_glb(expected_glb_path):
@@ -846,7 +846,33 @@ def write_manifest(manifest):
     write_json(MANIFEST_PATH, manifest)
 
 
-def process_asset(backend, asset, args, manifest):
+def generate_hunyuan_mesh(backend, asset, reference_image_path, args, entry, manifest):
+    asset_id = sanitize_filename(asset["asset_id"])
+    log("HUNYUAN_GENERATION_START", asset["asset_id"])
+    generation_result = run_hunyuan_generation_backend(backend, reference_image_path, args)
+    raw_generation_path = HUNYUAN_RAW_DIR / f"{asset_id}_generation_all_result.json"
+    write_json(raw_generation_path, {"result": repr(generation_result)})
+
+    if not isinstance(generation_result, (list, tuple)) or len(generation_result) < 5:
+        raise RuntimeError(f"unexpected /generation_all result: {generation_result}")
+    file_out, file_out2, output, mesh_stats, seed = generation_result[:5]
+    entry["hunyuan_file_out"] = extract_file_path(file_out)
+    entry["hunyuan_file_out2"] = extract_file_path(file_out2)
+    entry["mesh_stats"] = mesh_stats if isinstance(mesh_stats, dict) else {"raw": mesh_stats}
+    entry["seed"] = seed
+    write_manifest(manifest)
+
+    log("HUNYUAN_EXPORT_START", asset["asset_id"])
+    export_result = run_hunyuan_export_backend(backend, file_out, file_out2, args)
+    raw_export_path = HUNYUAN_RAW_DIR / f"{asset_id}_export_result.json"
+    write_json(raw_export_path, {"result": repr(export_result)})
+    download_path = extract_export_download_path(export_result)
+    if not download_path:
+        raise RuntimeError(f"could not extract GLB download path from /on_export_click result: {export_result}")
+    return download_path
+
+
+def process_asset(generate_mesh, asset, args, manifest):
     asset_id = sanitize_filename(asset["asset_id"])
     asset_name = sanitize_filename(asset["asset_name"])
     reference_image_path = REFERENCE_IMAGE_DIR / f"{asset_id}_{asset_name}.png"
@@ -870,6 +896,8 @@ def process_asset(backend, asset, args, manifest):
         if args.reuse_reference_images and is_valid_reference_image(reference_image_path):
             log("REUSE_REFERENCE_IMAGE", asset["asset_id"], reference_image_path)
             image_result = {"source": "existing_file", "path": str(reference_image_path)}
+        elif args.t2i_backend == "existing_reference_images":
+            raise RuntimeError("Missing or invalid reference. Run the images stage first.")
         else:
             log("GENERATE_REFERENCE_IMAGE", asset["asset_id"], reference_image_path)
             image_result = generate_reference_image(asset, reference_image_path, args.t2i_backend)
@@ -883,29 +911,8 @@ def process_asset(backend, asset, args, manifest):
             log("REFERENCE_IMAGE_READY", asset["asset_id"], reference_image_path)
             return
 
-        log("HUNYUAN_GENERATION_START", asset["asset_id"])
-        generation_result = run_hunyuan_generation_backend(backend, reference_image_path, args)
-        raw_generation_path = HUNYUAN_RAW_DIR / f"{asset_id}_generation_all_result.json"
-        write_json(raw_generation_path, {"result": repr(generation_result)})
-
-        if not isinstance(generation_result, (list, tuple)) or len(generation_result) < 5:
-            raise RuntimeError(f"unexpected /generation_all result: {generation_result}")
-        file_out, file_out2, output, mesh_stats, seed = generation_result[:5]
-        entry["hunyuan_file_out"] = extract_file_path(file_out)
-        entry["hunyuan_file_out2"] = extract_file_path(file_out2)
-        entry["mesh_stats"] = mesh_stats if isinstance(mesh_stats, dict) else {"raw": mesh_stats}
-        entry["seed"] = seed
-        write_manifest(manifest)
-
-        log("HUNYUAN_EXPORT_START", asset["asset_id"])
-        export_result = run_hunyuan_export_backend(backend, file_out, file_out2, args)
-        raw_export_path = HUNYUAN_RAW_DIR / f"{asset_id}_export_result.json"
-        write_json(raw_export_path, {"result": repr(export_result)})
-        download_path = extract_export_download_path(export_result)
-        if not download_path:
-            raise RuntimeError(f"could not extract GLB download path from /on_export_click result: {export_result}")
-        entry["export_download_path"] = download_path
-
+        download_path = generate_mesh(asset, reference_image_path, args, entry, manifest)
+        entry["export_download_path"] = str(download_path)
         entry["glb_base_check"] = enforce_glb_base_check(download_path, asset)
         copy_glb(download_path, expected_glb_path)
         entry["status"] = "success"
@@ -921,9 +928,27 @@ def process_asset(backend, asset, args, manifest):
         log_block(entry["traceback"])
 
 
-def main():
-    args = parse_args()
-    set_safe_cache_env()
+def hunyuan_generator():
+    """Load once, only when the first non-cached Hunyuan asset is processed."""
+    backend = None
+
+    def generate(asset, reference, args, entry, manifest):
+        nonlocal backend
+        if backend is None:
+            if args.hunyuan_backend == "gradio":
+                from gradio_client import Client
+                backend = Client(args.server)
+            else:
+                backend = LocalHunyuanBackend(args)
+        return generate_hunyuan_mesh(backend, asset, reference, args, entry, manifest)
+
+    return generate
+
+
+def main(argv=None, generate_mesh=None, uses_hunyuan=True):
+    args = parse_args(argv)
+    if uses_hunyuan:
+        set_safe_cache_env()
     ensure_dirs()
     with open(LOG_PATH, "w", encoding="utf-8") as f:
         f.write("")
@@ -932,7 +957,9 @@ def main():
         args.t2i_backend = DEFAULT_T2I_BACKEND
     if args.t2i_backend == "qwen_image":
         args.t2i_backend = DEFAULT_T2I_BACKEND
-    if args.t2i_backend not in {
+    if args.t2i_backend == "existing_reference_images":
+        args.reuse_reference_images = True
+    elif args.t2i_backend not in {
         "dashscope_sdk_qwen_image",
         "dashscope_native",
         "dashscope_qwen_image",
@@ -947,9 +974,11 @@ def main():
     selected_assets = assets[args.start:args.start + args.limit]
 
     log("ASSET_PLAN", asset_plan_path)
-    log("HUNYUAN_BACKEND", args.hunyuan_backend)
-    if args.reference_images_only:
-        client_or_backend = None
+    if uses_hunyuan:
+        log("HUNYUAN_BACKEND", args.hunyuan_backend)
+    if not uses_hunyuan:
+        log("MESH_BACKEND", "external")
+    elif args.reference_images_only:
         log("REFERENCE_IMAGES_ONLY", True)
     elif args.hunyuan_backend == "gradio":
         log("SERVER", args.server)
@@ -959,27 +988,27 @@ def main():
         log("LOCAL_TEXGEN_MODEL_PATH", args.texgen_model_path)
         log("CUDA_VISIBLE_DEVICES", os.environ.get("CUDA_VISIBLE_DEVICES"))
     log("T2I_BACKEND", args.t2i_backend)
-    log("T2I_MODEL", DASHSCOPE_IMAGE_MODEL)
+    if args.t2i_backend != "existing_reference_images":
+        log("T2I_MODEL", DASHSCOPE_IMAGE_MODEL)
     log("REFERENCE_IMAGE_DIR", REFERENCE_IMAGE_DIR)
     log("ASSET_COUNT", len(selected_assets))
 
-    if args.reference_images_only:
-        client_or_backend = None
-    elif args.hunyuan_backend == "gradio":
-        try:
-            from gradio_client import Client
-        except Exception as exc:
-            raise RuntimeError(f"gradio_client is required for Hunyuan3D API calls: {exc}") from exc
-        client_or_backend = Client(args.server)
-    else:
-        client_or_backend = LocalHunyuanBackend(args)
+    if generate_mesh is None:
+        generate_mesh = hunyuan_generator()
 
     manifest = new_manifest(args)
+    if not uses_hunyuan:
+        for field in ("server", "hunyuan_backend", "hunyuan_repo", "model_path", "subfolder", "texgen_model_path"):
+            manifest.pop(field, None)
+    if args.t2i_backend == "existing_reference_images":
+        manifest["t2i_model"] = "see codex_image_manifest.json or source image metadata"
+        manifest.pop("t2i_size", None)
+        manifest["image_fallback_disabled"] = True
     manifest["asset_plan"] = str(asset_plan_path)
     write_manifest(manifest)
 
     for asset in selected_assets:
-        process_asset(client_or_backend, asset, args, manifest)
+        process_asset(generate_mesh, asset, args, manifest)
         time.sleep(0.2)
 
     success_count = sum(1 for item in manifest["assets"] if item["status"] == "success")

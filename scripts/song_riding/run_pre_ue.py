@@ -5,6 +5,10 @@ import os
 from pathlib import Path
 import subprocess
 import time
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from backend_router import Router
 
 ROOT=Path(__file__).resolve().parents[2]
 OUT=ROOT/'output/game_staging/song_riding_20261124'
@@ -13,11 +17,14 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--from-stage',type=int,choices=range(1,8),default=1)
     p.add_argument('--to-stage',type=int,choices=range(1,8),default=7)
+    p.add_argument('--backend-config', default=os.environ.get("CODE2GAMES_BACKEND_CONFIG"))
     p.add_argument('--gpu',default='1')
     p.add_argument('--blender',default='/home/zjh/.cache/blender-video/blender-4.5.3-linux-x64/blender')
     args=p.parse_args()
     if args.from_stage>args.to_stage:p.error('from-stage must be <= to-stage')
     py=str(ROOT/'.venv/bin/python');hy=str(ROOT/'.venv-hunyuan3d/bin/python')
+    if not Router(args.backend_config).uses("hunyuan3d"):
+        hy = py
     def blender(file,*extra):return [args.blender,'-b','-t','12','--python-exit-code','1','--python',str(ROOT/'scripts/song_riding'/file),*extra]
     stages=[('references',[py,str(ROOT/'scripts/song_riding/generate_references.py')]),
         ('hunyuan',[hy,str(ROOT/'scripts/run_codex_pipeline.py'),'meshes','--demo','song_riding_20261124','--asset-plan',str(OUT/'asset_realization/asset_plan.json'),'--skip-existing']),
@@ -28,6 +35,8 @@ def main():
     record={'kind':'dedicated pre-UE branch','started_unix':time.time(),'UE_executed':False,'stages':[]}
     path=OUT/'logs'/f'pre_ue_run_{time.time_ns()}.json'
     env=dict(os.environ,CUDA_VISIBLE_DEVICES=args.gpu)
+    if args.backend_config:
+        env["CODE2GAMES_BACKEND_CONFIG"] = str(Path(args.backend_config).resolve())
     for index,(name,command) in enumerate(stages,1):
         if not args.from_stage<=index<=args.to_stage:continue
         entry={'stage':index,'name':name,'command':command,'status':'running','start':time.time()}

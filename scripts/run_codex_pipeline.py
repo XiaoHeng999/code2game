@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Additive Codex + native image generation + Hunyuan pipeline entry point."""
+"""Routed pipeline with Codex and Hunyuan3D defaults."""
 import argparse
 import copy
 import importlib.util
@@ -13,7 +13,9 @@ import time
 from contextlib import nullcontext
 from unittest.mock import patch
 
-from codex_backend import CodexBackend, CodexBridge
+from codex_backend import CodexBridge
+from backend_adapters import make_backend, command_mesh
+from backend_router import Router, STAGES
 from build_pipeline_report import refresh as refresh_html_report, snapshot as snapshot_stage
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,9 +40,12 @@ def normalize_rule_catalog(payload):
     return result
 
 
-class PipelineCodexBackend(CodexBackend):
+class PlanningBackend:
+    def __init__(self, delegate):
+        self.delegate = delegate
+
     def chat(self, payload):
-        return super().chat(normalize_rule_catalog(payload))
+        return self.delegate.chat(normalize_rule_catalog(payload))
 
 
 def asset_module():
@@ -64,9 +69,22 @@ def require_files(paths):
             raise FileNotFoundError(f"Missing required output/input: {path}")
 
 
-def backend(args, suffix="requests", image=False):
-    return PipelineCodexBackend(Path(get_staging_root(ROOT)) / "codex" / suffix,
-                        args.codex, args.codex_model, args.image_timeout if image else args.codex_timeout)
+def backend(args, route, suffix="requests", image=False):
+    provider = make_backend(args.router, route, Path(get_staging_root(ROOT)) / "codex" / suffix,
+                            args.image_timeout if image else args.codex_timeout, args.codex, args.codex_model)
+    return provider if image else PlanningBackend(provider)
+
+
+def preview_routes(args):
+    result = {"stages": {stage: args.router.stage(stage, args.prompt) for stage in STAGES}, "assets": []}
+    module = asset_module()
+    plan = Path(args.asset_plan or module.DEFAULT_ASSET_PLAN)
+    if args.asset_plan or plan.exists():
+        for asset in module.load_assets(module.load_json(plan)):
+            result["assets"].append({"asset_id": asset["asset_id"],
+                                     "image": args.router.asset("image", asset),
+                                     "mesh": args.router.asset("mesh", asset)})
+    print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
 def reference_paths(module, assets):
@@ -86,8 +104,9 @@ def generate_images(args):
     images = reference_paths(module, assets)
     manifest_path = module.OUTPUT_DIR / "codex_image_manifest.json"
     manifest = {"provider": "codex_native_image", "model": "tool-managed-unverified", "assets": []}
+    if any(args.router.asset("image", a)["kind"] != "codex_native_image" for a in assets):
+        manifest.update(provider="routed", model="see assets")
     write_json(manifest_path, manifest)
-    generator = backend(args, "images", image=True)
     for asset, image in zip(assets, images):
         if args.reuse_images and image.is_file():
             with Image.open(image) as loaded:
@@ -95,7 +114,9 @@ def generate_images(args):
             entry = {"asset_id": asset["asset_id"], "status": "reused_unverified_provenance", "path": str(image)}
         else:
             print(f"Generating reference image: {asset['asset_id']}", flush=True)
-            entry = {"asset_id": asset["asset_id"], "status": "running"}
+            route = args.router.asset("image", asset)
+            generator = backend(args, route, "images", image=True)
+            entry = {"asset_id": asset["asset_id"], "status": "running", "route": route}
             manifest["assets"].append(entry)
             write_json(manifest_path, manifest)
             try:
@@ -124,59 +145,51 @@ def generate_meshes(args):
         if not module.is_valid_reference_image(image):
             raise ValueError(f"Reference image fails legacy preflight: {image}")
 
-    def no_image_fallback(*_args, **_kwargs):
-        raise RuntimeError("Reference image missing or invalid; run the images stage. DashScope fallback is disabled.")
+    hunyuan = module.hunyuan_generator()
+    uses_hunyuan = any(args.router.asset("mesh", a)["kind"] == "hunyuan3d" for a in assets)
 
-    # Process-local compatibility adapter; no original source file is edited.
-    module.generate_reference_image = no_image_fallback
-    module.DASHSCOPE_IMAGE_MODEL = "codex-native-image/tool-managed-unverified"
-    original_manifest = module.new_manifest
+    def generate_mesh(asset, reference, options, entry, manifest):
+        route = entry["route"] = args.router.asset("mesh", asset)
+        spec = args.router.providers[route["provider"]]
+        if route["kind"] == "mesh_command":
+            return command_mesh(spec, module.OUTPUT_DIR / "mesh_jobs", asset, reference)
+        options = copy.copy(options)
+        for key in ("steps", "octree_resolution"):
+            setattr(options, key, spec.get(key, getattr(options, key)))
+            route[key] = getattr(options, key)
+        return hunyuan(asset, reference, options, entry, manifest)
 
-    def manifest_with_provenance(parsed_args):
-        manifest = original_manifest(parsed_args)
-        manifest["t2i_backend"] = "existing_reference_images"
-        manifest["t2i_model"] = "see codex_image_manifest.json or source image metadata"
-        manifest.pop("t2i_size", None)
-        manifest["image_fallback_disabled"] = True
-        return manifest
-
-    module.new_manifest = manifest_with_provenance
-    argv = [str(module.__file__), "--asset_plan", str(plan_path), "--reuse_reference_images",
+    argv = ["--asset_plan", str(plan_path), "--t2i_backend", "existing_reference_images",
             "--hunyuan_backend", args.hunyuan_backend, "--server", args.hunyuan_server,
             "--hunyuan_repo", args.hunyuan_repo, "--model_path", args.weights,
             "--texgen_model_path", args.weights, "--export_texture"]
     if args.skip_existing:
         argv.append("--skip_existing")
-    previous = sys.argv
-    try:
-        sys.argv = argv
-        context = nullcontext()
-        if args.hunyuan_backend == "local":
-            # The upstream Gradio entry point applies this fix, but its imported
-            # Paint pipeline does not. Match the official entry-point initialization.
-            fix_path = Path(args.hunyuan_repo) / "hy3dpaint/utils/torchvision_fix.py"
-            if fix_path.is_file():
-                fix_spec = importlib.util.spec_from_file_location("hunyuan_torchvision_fix", fix_path)
-                fix = importlib.util.module_from_spec(fix_spec)
-                fix_spec.loader.exec_module(fix)
-                if not fix.apply_fix():
-                    raise RuntimeError("Hunyuan torchvision compatibility initialization failed")
-        if args.hunyuan_backend == "local" and Path(args.weights).is_dir():
-            import huggingface_hub
-            original_snapshot = huggingface_hub.snapshot_download
+    context = nullcontext()
+    if uses_hunyuan and args.hunyuan_backend == "local":
+        # The upstream Gradio entry point applies this fix, but its imported
+        # Paint pipeline does not. Match the official entry-point initialization.
+        fix_path = Path(args.hunyuan_repo) / "hy3dpaint/utils/torchvision_fix.py"
+        if fix_path.is_file():
+            fix_spec = importlib.util.spec_from_file_location("hunyuan_torchvision_fix", fix_path)
+            fix = importlib.util.module_from_spec(fix_spec)
+            fix_spec.loader.exec_module(fix)
+            if not fix.apply_fix():
+                raise RuntimeError("Hunyuan torchvision compatibility initialization failed")
+    if uses_hunyuan and args.hunyuan_backend == "local" and Path(args.weights).is_dir():
+        import huggingface_hub
+        original_snapshot = huggingface_hub.snapshot_download
 
-            def local_snapshot(repo_id, *positional, **kwargs):
-                # Upstream Paint treats this setting as a Hub ID even for a local path.
-                # Redirect only this exact weight root; keep auxiliary downloads untouched.
-                if repo_id == args.weights:
-                    return str(Path(args.weights).resolve())
-                return original_snapshot(repo_id, *positional, **kwargs)
+        def local_snapshot(repo_id, *positional, **kwargs):
+            # Upstream Paint treats this setting as a Hub ID even for a local path.
+            # Redirect only this exact weight root; keep auxiliary downloads untouched.
+            if repo_id == args.weights:
+                return str(Path(args.weights).resolve())
+            return original_snapshot(repo_id, *positional, **kwargs)
 
-            context = patch.object(huggingface_hub, "snapshot_download", local_snapshot)
-        with context:
-            module.main()
-    finally:
-        sys.argv = previous
+        context = patch.object(huggingface_hub, "snapshot_download", local_snapshot)
+    with context:
+        module.main(argv, generate_mesh, uses_hunyuan)
     require_files([module.resolve_project_path(asset["expected_glb_path"]) for asset in assets])
 
 
@@ -198,6 +211,8 @@ def stage_commands(args):
         return [args.blender, "-b", str(blend), "--python-exit-code", "1", "--python", str(ROOT / file), *map(str, argv)]
 
     worker_common = ["--demo", args.demo, "--asset-plan", str(plan)]
+    if args.backend_config:
+        worker_common += ["--backend-config", str(Path(args.backend_config).resolve())]
     image_cmd = python("scripts/run_codex_pipeline.py", "images", *worker_common,
                        "--codex", args.codex, "--image-timeout", args.image_timeout)
     if args.codex_model:
@@ -206,7 +221,7 @@ def stage_commands(args):
         image_cmd += ["--reuse-images"]
     for reference in args.style_reference:
         image_cmd += ["--style-reference", str(Path(reference).resolve())]
-    mesh_python = args.hunyuan_python if args.hunyuan_backend == "local" else py
+    mesh_python = args.hunyuan_python if args.hunyuan_backend == "local" and args.router.uses("hunyuan3d") else py
     mesh_cmd = [mesh_python, str(Path(__file__).resolve()), "meshes", *worker_common,
                 "--hunyuan-backend", args.hunyuan_backend, "--hunyuan-server", args.hunyuan_server,
                 "--hunyuan-repo", args.hunyuan_repo, "--weights", args.weights]
@@ -255,7 +270,8 @@ def run_pipeline(args):
     validate_run_inputs(args)
     staging = Path(get_staging_root(ROOT))
     run_log = staging / "codex" / ("run-" + str(time.time_ns()) + ".json")
-    report = {"status": "running", "image_model": "tool-managed-unverified", "stages": [],
+    report = {"status": "running", "stages": [], "backend_config": args.backend_config,
+              "image_model": "see image manifest" if args.router.uses("images_generations") else "tool-managed-unverified",
               "input": {key: getattr(args, key) for key in
                         ("scene", "prompt", "npc", "demo", "from_stage", "to_stage", "duration",
                          "genre", "scene_profile", "style_reference", "hunyuan_backend", "weights")}}
@@ -274,38 +290,39 @@ def run_pipeline(args):
         except Exception as exc:
             print(f"HTML report warning: {exc}", file=sys.stderr)
     env = dict(os.environ, CODE2WORLDS_ROOT=str(ROOT))
-    with CodexBridge(backend(args)) as bridge:
-        planning_env = bridge.environment(env)
-        for index, (name, command, outputs) in enumerate(stages, 1):
-            if not args.from_stage <= index <= args.to_stage:
-                continue
-            entry = {"stage": index, "name": name, "status": "running", "command": command}
-            report["stages"].append(entry)
-            jobs_before = set((staging / "codex").rglob("prompt.txt"))
-            capture(entry, "inputs")
+    for index, (name, command, outputs) in enumerate(stages, 1):
+        if not args.from_stage <= index <= args.to_stage:
+            continue
+        entry = {"stage": index, "name": name, "status": "running", "command": command}
+        if name in STAGES:
+            entry["route"] = args.router.stage(name, args.prompt)
+        report["stages"].append(entry)
+        jobs_before = set((staging / "codex").rglob("prompt.txt"))
+        capture(entry, "inputs")
+        publish()
+        print(f"[{index}/12] {name}", flush=True)
+        started = time.time_ns()
+        stage_log = run_log.with_name(f"{run_log.stem}-{index:02d}-{name}.log")
+        entry["log"] = str(stage_log)
+        try:
+            context = CodexBridge(backend(args, entry["route"])) if "route" in entry else nullcontext()
+            with context as bridge, stage_log.open("w") as log:
+                subprocess.run(command, cwd=ROOT, env=bridge.environment(env) if bridge else env,
+                               stdout=log, stderr=subprocess.STDOUT, check=True)
+            require_files(outputs)
+            if any(path.stat().st_mtime_ns < started for path in outputs):
+                raise RuntimeError(f"Stage {name} did not refresh its expected outputs")
+            entry["status"] = "succeeded"
+        except BaseException as exc:
+            entry.update(status="failed", error=str(exc))
+            report["status"] = "failed"
+            print(f"Stage failed; inspect {stage_log}", file=sys.stderr)
+            raise
+        finally:
+            entry["elapsed_seconds"] = round((time.time_ns() - started) / 1e9, 3)
+            entry["jobs"] = [str(p.parent) for p in sorted(set((staging / "codex").rglob("prompt.txt")) - jobs_before)]
+            capture(entry, "outputs")
             publish()
-            print(f"[{index}/12] {name}", flush=True)
-            started = time.time_ns()
-            stage_log = run_log.with_name(f"{run_log.stem}-{index:02d}-{name}.log")
-            entry["log"] = str(stage_log)
-            try:
-                with stage_log.open("w") as log:
-                    subprocess.run(command, cwd=ROOT, env=planning_env if index in (2, 3, 5, 6) else env,
-                                   stdout=log, stderr=subprocess.STDOUT, check=True)
-                require_files(outputs)
-                if any(path.stat().st_mtime_ns < started for path in outputs):
-                    raise RuntimeError(f"Stage {name} did not refresh its expected outputs")
-                entry["status"] = "succeeded"
-            except BaseException as exc:
-                entry.update(status="failed", error=str(exc))
-                report["status"] = "failed"
-                print(f"Stage failed; inspect {stage_log}", file=sys.stderr)
-                raise
-            finally:
-                entry["elapsed_seconds"] = round((time.time_ns() - started) / 1e9, 3)
-                entry["jobs"] = [str(p.parent) for p in sorted(set((staging / "codex").rglob("prompt.txt")) - jobs_before)]
-                capture(entry, "outputs")
-                publish()
     report["status"] = "succeeded"
     publish()
     print(f"Run record: {run_log}")
@@ -326,41 +343,54 @@ def validate_run_inputs(args):
 
 
 def doctor(args):
-    checks = {"codex": shutil.which(args.codex), "python": Path(args.python).is_file(),
-              "blender": shutil.which(args.blender), "hunyuan_python": Path(args.hunyuan_python).is_file(),
-              "hunyuan_source": Path(args.hunyuan_repo).is_dir(),
-              "shape_weights": (Path(args.weights) / "hunyuan3d-dit-v2-1/model.fp16.ckpt").is_file(),
-              "paint_weights": (Path(args.weights) / "hunyuan3d-paintpbr-v2-1").is_dir(),
-              "image_model": "Native tool model cannot be pinned or verified by this script"}
+    checks = {"python": Path(args.python).is_file(), "blender": shutil.which(args.blender)}
+    for name in sorted(args.router.active_names()):
+        spec = args.router.providers[name]
+        if spec["kind"] in ("chat_completions", "images_generations"):
+            checks[name] = {spec[k]: bool(os.environ.get(spec[k])) for k in ("base_url_env", "api_key_env") if k in spec}
+        elif spec["kind"] == "mesh_command":
+            checks[name] = shutil.which(spec["command"][0])
+    if args.router.uses("hunyuan3d") and args.hunyuan_backend == "local":
+        checks.update(hunyuan_python=Path(args.hunyuan_python).is_file(),
+                      hunyuan_source=Path(args.hunyuan_repo).is_dir(),
+                      shape_weights=(Path(args.weights) / "hunyuan3d-dit-v2-1/model.fp16.ckpt").is_file(),
+                      paint_weights=(Path(args.weights) / "hunyuan3d-paintpbr-v2-1").is_dir())
+    if args.router.uses("codex_native_image"):
+        checks["image_model"] = "Native tool model cannot be pinned or verified by this script"
+    if args.router.uses("codex") or args.router.uses("codex_native_image"):
+        checks["codex"] = shutil.which(args.codex)
     print(json.dumps(checks, indent=2))
-    subprocess.run([args.codex, "login", "status"], check=True)
+    if "codex" in checks:
+        subprocess.run([args.codex, "login", "status"], check=True)
 
 
 def smoke(args):
     import urllib.request
-    with CodexBridge(backend(args, "smoke-chat")) as bridge:
+    with CodexBridge(backend(args, args.router.stage("rules", args.prompt), "smoke-chat")) as bridge:
         env = bridge.environment({})
-        data = {"messages": [{"role": "user", "content": 'Return exactly {"ok":true,"provider":"codex"}.'}]}
+        data = {"messages": [{"role": "user", "content": 'Return exactly {"ok":true}.'}]}
         request = urllib.request.Request(env["OPENAI_BASE_URL"] + "/chat/completions",
                                          data=json.dumps(data).encode(),
                                          headers={"Authorization": "Bearer " + bridge.token, "Content-Type": "application/json"})
         with urllib.request.urlopen(request, timeout=args.codex_timeout + 10) as response:
             result = json.load(response)
         content = json.loads(result["choices"][0]["message"]["content"])
-        if content != {"ok": True, "provider": "codex"}:
+        if content != {"ok": True}:
             raise ValueError(f"Unexpected smoke result: {content}")
-        print("Codex planning bridge: OK", flush=True)
+        print("Planning bridge: OK", flush=True)
     if args.with_image:
         destination = Path(get_staging_root(ROOT)) / "codex" / f"smoke-chest-{time.time_ns()}.png"
         prompt = asset_module().build_reference_prompt({"generation_prompt_en": "A small wooden treasure chest with simple iron bands, closed lid, stylized game prop."})
-        result = backend(args, "smoke-images", image=True).generate_image(prompt, destination)
+        route = args.router.asset("image", {"asset_id": "smoke_chest", "asset_name": "chest"})
+        result = backend(args, route, "smoke-images", image=True).generate_image(prompt, destination)
         write_json(destination.with_suffix(".json"), result)
         print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["doctor", "smoke", "run", "images", "meshes"])
+    parser.add_argument("command", choices=["doctor", "smoke", "run", "images", "meshes", "routes"])
+    parser.add_argument("--backend-config", default=os.environ.get("CODE2GAMES_BACKEND_CONFIG"))
     parser.add_argument("--demo", default="codex_demo")
     parser.add_argument("--codex", default="codex")
     parser.add_argument("--codex-model", help="Planning/agent model; NOT the image model")
@@ -389,7 +419,9 @@ def parse_args():
     parser.add_argument("--to-stage", type=int, default=12)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--with-image", action="store_true")
-    return parser.parse_args()
+    args = parser.parse_args()
+    args.router = Router(args.backend_config)
+    return args
 
 
 def main():
@@ -400,7 +432,7 @@ def main():
     if not 0 < args.codex_timeout < 290:
         raise ValueError("codex-timeout must be below the original VLM HTTP timeout (300 seconds)")
     try:
-        {"doctor": doctor, "smoke": smoke, "run": run_pipeline,
+        {"routes": preview_routes, "doctor": doctor, "smoke": smoke, "run": run_pipeline,
          "images": generate_images, "meshes": generate_meshes}[args.command](args)
     except Exception as exc:
         failure = Path(get_staging_root(ROOT)) / "codex" / f"{args.command}-failure-{time.time_ns()}.json"

@@ -53,18 +53,26 @@ class Router:
     def __init__(self, path=None):
         config = json.loads(Path(path).read_text(encoding="utf-8")) if path else {}
         check_keys(config, ("providers", "routes", "stages", "assets"), "backend config")
+        for section, value in config.items():
+            if not isinstance(value, dict):
+                raise ValueError(f"{section} must be an object")
         self.providers = dict(BUILTINS)
         for name, spec in config.get("providers", {}).items():
             if name in BUILTINS or not name or not isinstance(spec, dict):
                 raise ValueError(f"Invalid or reserved provider: {name}")
             kind = spec.get("kind")
+            for field in ("api_key_env", "base_url_env", "model"):
+                if field in spec and (not isinstance(spec[field], str) or not spec[field].strip()):
+                    raise ValueError(f"Invalid {name}.{field}")
             if kind in ("chat_completions", "images_generations"):
                 check_keys(spec, ("kind", "base_url_env", "api_key_env", "model"), name)
                 for field in ("base_url_env", "model"):
-                    if not isinstance(spec.get(field), str) or not spec[field].strip():
+                    if field not in spec:
                         raise ValueError(f"{name} requires {field}")
             elif kind == "mesh_command":
                 check_keys(spec, ("kind", "command", "timeout"), name)
+                if "timeout" in spec and (type(spec["timeout"]) is not int or spec["timeout"] <= 0):
+                    raise ValueError(f"Invalid {name}.timeout")
                 cmd = spec.get("command")
                 if not isinstance(cmd, list) or not cmd or not all(isinstance(x, str) and x for x in cmd):
                     raise ValueError(f"{name} requires a command array")
@@ -105,17 +113,22 @@ class Router:
                     self.validate(task, name)
 
     def validate(self, task, name):
+        if not isinstance(name, str):
+            raise ValueError(f"Expected {task} provider name")
         kind = self.providers.get(name, {}).get("kind")
         if kind == "placeholder":
             raise ValueError(f"{name} is a placeholder. Configure an adapter before routing to it.")
         if kind not in KINDS[task]:
             raise ValueError(f"Unsupported {task} provider: {name}")
 
-    def uses(self, kind):
+    def active_names(self):
         names = {n for route in self.routes.values() for n in route.values()}
         names.update(self.stages.values())
         names.update(n for spec in self.assets.values() for k, n in spec.items() if k != "difficulty")
-        return any(self.providers[n]["kind"] == kind for n in names)
+        return names
+
+    def uses(self, kind):
+        return any(self.providers[n]["kind"] == kind for n in self.active_names())
 
     def decision(self, task, level, reason, override):
         if level not in LEVELS:
