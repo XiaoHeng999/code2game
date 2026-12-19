@@ -1,0 +1,84 @@
+{
+  "providers": {
+    "detail": {
+      "kind": "hunyuan3d",
+      "steps": 40
+    }
+  },
+  "routes": {
+    "mesh": {
+      "simple": [
+        "procedural",
+        "hunyuan3d"
+      ],
+      "standard": "hunyuan3d",
+      "complex": "detail"
+    }
+  },
+  "policy": {
+    "weights": {
+      "cost": 0.5,
+      "latency": 0.3,
+      "quality": 0.2
+    },
+    "ratings": {
+      "procedural": {
+        "cost": 0.0,
+        "latency": 0.05,
+        "quality": 0.5
+      },
+      "hunyuan3d": {
+        "cost": 0.6,
+        "latency": 0.7,
+        "quality": 0.8
+      }
+    },
+    "history": "../output/mesh_history.sqlite3"
+  },
+  "finishing": {
+    "materials": {
+      "gold": {
+        "color": [
+          1,
+          0.55,
+          0.09
+        ],
+        "metallic": 0.95,
+        "roughness": 0.24
+      },
+      "stone": {
+        "color": [
+          0.21,
+          0.19,
+          0.17
+        ],
+        "metallic": 0,
+        "roughness": 0.92
+      }
+    },
+    "mesh": {
+      "treasure": {
+        "collision": "box"
+      },
+      "reward": {
+        "lod_ratios": [
+          0.65,
+          0.35
+        ],
+        "collision": "convex"
+      },
+      "boulder": {
+        "ratio": 0.85,
+        "lod_ratios": [
+          0.5,
+          0.25
+        ],
+        "collision": "convex"
+      }
+    },
+    "assignments": {
+      "reward": "gold",
+      "boulder": "stone"
+    }
+  }
+}

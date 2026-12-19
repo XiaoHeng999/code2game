@@ -159,7 +159,7 @@ python scripts/run_codex_pipeline.py run --demo adaptive_props --from-stage 7 --
 
 **程序化建模** 支持宝箱、木箱、金币、球、石块、圆柱和方盒。模板按资产名称匹配，要求几何、运动、精度均为简单且纹理没有复杂要求。圆柱和方盒需要 `flat_base_policy: "allow"`。输出使用顶点色，按 `expected_size_meters` 指定的 XYZ 尺寸生成静态 GLB，不包含骨骼或贴图。程序化建模和资产库都不需要参考图，预览中的 `image` 为 `null`，图像清单中记为 `not_required`。指定 `--style-reference` 会排除不支持风格迁移的后端。
 
-**候选排序** 可以在各档中配置单个后端名或有序数组。数组中缺少必要网关环境变量的候选会被排除。可用候选按 `质量权重 × 质量评分 − 成本权重 × 成本评分 − 延迟权重 × 延迟评分` 排序，同分按原顺序。权重与评分取 0 至 1，省略的权重为 0，省略的评分为 0.5。示例中的评分是人工估计值，未根据历史运行数据训练。可在 `candidates` 中查看得分和排除原因。
+**候选排序** 可以在各档中配置单个后端名或有序数组。数组中缺少必要网关环境变量的候选会被排除。可用候选按 `质量权重 × 质量评分 − 成本权重 × 成本评分 − 延迟权重 × 延迟评分` 排序，同分按原顺序。权重与评分取 0 至 1，省略的权重为 0，省略的评分为 0.5。默认评分是人工估计值，启用历史统计后会进行调整。可在 `candidates` 中查看得分和排除原因。
 
 ### 使用资产库与质量检查
 
@@ -201,6 +201,52 @@ python scripts/run_codex_pipeline.py run --demo adaptive_props --from-stage 7 --
 检索、缓存和新生成网格共用几何检查，包括连续底座检测、三角面数、退化面比例和网格封闭性。新阈值默认不强制。封闭性按导入的索引拓扑判断，UV 接缝等位置的重复顶点可能影响结果。几何检查无法确认语义、美术风格或动画适用性。
 
 `quality.max_attempts` 包含首次执行，默认 1。可读网格未通过质量阈值时，系统按评分尝试剩余的同类输入候选，每个后端最多一次。无图路径只尝试其他无图后端，不会额外调用生图服务。使用参考图的候选可能触发再次推理或付费调用。服务异常、文件损坏和命令失败会报错。查看建模清单的 `attempts`、`quality` 和 `glb_base_check` 了解结果。
+
+### 历史路由、材质、网格与 Game IR
+
+[扩展示例](scripts/backends.extended.json) 在三个道具上启用 SQLite 统计和 Blender 后处理。不指定配置时维持原流程。以下命令假设已激活 Python 环境，并能从 PATH 调用 Blender 4.2。
+
+```bash
+python scripts/run_codex_pipeline.py run --demo adaptive_props --from-stage 7 --to-stage 8 \
+  --python "$(command -v python)" --blender blender --export-ir \
+  --asset-plan scripts/props.example.json --backend-config scripts/backends.extended.json
+
+python scripts/run_codex_pipeline.py routes --asset-plan scripts/props.example.json \
+  --backend-config scripts/backends.extended.json
+```
+
+**历史统计** 由 `policy.history` 启用，数据库路径相对于配置文件。每次建模尝试记录后端名、难度、耗时与是否通过网格检查。缓存命中不计入样本，后处理和渲染时间也不计入。每次初始化路由器读取一次统计，样本数为 n 时，观测值占 n/(n+4)，其余沿用配置评分。质量采用通过率，延迟采用平均秒数 t/(60+t)，成本仍由配置提供。运行预览中的 `observed` 会显示统计数据。后端名与难度相同的记录会合并，切换模型版本或硬件时可换用新的数据库。
+
+**语义检索** 可将上文的 `stock` 配置改为下方内容。先尝试精确匹配，失败后才调用 [E5 工作程序](scripts/embed_e5.py)。工作程序运行于项目根目录，需在对应 Python 环境中安装 PyTorch 和 Transformers，提前准备本地模型文件或缓存。默认只读本地模型，可在命令数组最后附加模型目录。预览也会执行配置的嵌入命令，请只加载可信配置。
+
+```json
+{
+  "kind": "library",
+  "catalog": "library.json",
+  "embedding_command": ["/path/to/python", "scripts/embed_e5.py"],
+  "min_similarity": 0.8
+}
+```
+
+查询使用资产名，候选文本由名称、别名和可选的 `description` 组成。对符合角色和风格约束的条目按余弦相似度降序检查。阈值需根据资产库校准。自定义命令从标准输入读取 JSON 字符串数组，向标准输出返回同顺序的二维向量数组。
+
+**静态道具处理** 也可以在已有 GLB 上单独运行，不调用原建模后端。
+
+```bash
+python scripts/run_codex_pipeline.py finish --demo adaptive_props --blender blender \
+  --asset-plan scripts/props.example.json --backend-config scripts/finish.example.json
+python scripts/run_codex_pipeline.py ir --demo adaptive_props --assets-only \
+  --backend-config scripts/finish.example.json
+```
+
+- [材质和网格配置](scripts/finish.example.json) 中，`assignments` 和 `mesh` 都按资产 ID 匹配，可用 `*` 指定默认项。每个资产的配置整体覆盖默认项。没有材质分配时保留导入材质，指定材质时替换整个道具的材质和顶点色。
+- 材质可指定线性 RGB `color`、`roughness`、`metallic`、`normal_map` 和 `base_color_map`。贴图相对于配置文件，缺少 UV 时自动展开。基础色贴图还可换成已注册的 `texture_provider` 配合 `texture_prompt`，或用 `texture_command` 命令数组。命令读取包含 `asset` 和 PNG 输出路径 `output` 的 JSON。三种贴图来源互斥。生成纹理可能额外计费，`--skip-existing` 只复用原网格，仍会执行配置的后处理。检查 `routes` 中的 `finishing` 可预览这些调用。
+- `quad_faces` 对每个网格执行 QuadriFlow，旧 UV 会丢失，需指定替换材质。导出 GLB 时会三角化。`ratio` 控制 LOD0 的减面比例，`lod_ratios` 按相对 LOD0 的比例独立生成简化版本。`collision` 支持 `box` 和 `convex`。仅处理静态网格，含骨架、动画或形态键的资产会报错。
+- 批次文件保存在 `output/game_staging/<demo>/asset_generation/finished/`，全部通过检查后才更新该目录的 `asset_plan.json`。原始 GLB 保留。启用 `finishing` 的完整流程会自动使用处理后的 LOD0 装配场景。额外 LOD 和碰撞网格供下游引擎使用，当前没有自动切换或物理绑定。
+
+**Game IR** 可用 `python scripts/run_codex_pipeline.py ir --demo <demo>` 从已有场景生成，也可给 `run` 增加 `--export-ir`。使用处理后的计划时提供相同的后处理配置或显式指定 `--asset-plan`。仅导出道具时加 `--assets-only`。输出为 `output/game_staging/<demo>/game_ir.json`，版本为 `code2games/1`。JSON 使用相对于自身的文件路径，移动到其他机器时需同时迁移引用的外部文件。
+
+[Game IR 定义与校验](shared_representation/game_ir.py) 覆盖场景相机、资产、实例、角色、规则、事件和镜头时间线。世界坐标采用右手系、Z 向上、米制，GLB 使用 Y 向上。新装配记录以行优先矩阵保存根变换，应用到已转换至 Z 向上且减去局部枢轴的坐标。历史场景可能缺少矩阵、枢轴和角色朝向，缺失项保留为空。导出器检查引用和文件，场景源文件与角色 FBX 仅保留引用。引擎专用的导入和玩法执行需要单独的适配器。
 
 ### 配置其他模型
 
