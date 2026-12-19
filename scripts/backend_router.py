@@ -3,15 +3,10 @@ import json
 from pathlib import Path
 import re
 
+from backend_registry import BackendRegistry, DEFAULTS, check_keys
+
 LEVELS = ("simple", "standard", "complex")
 STAGES = ("scene_understanding", "rules", "placements", "asset_plan")
-DEFAULTS = {"agent": "codex", "image": "codex_native_image", "mesh": "hunyuan3d"}
-BUILTINS = {name: {"kind": name} for name in DEFAULTS.values()}
-KINDS = {
-    "agent": {"codex", "chat_completions"},
-    "image": {"codex_native_image", "images_generations"},
-    "mesh": {"hunyuan3d", "mesh_command"},
-}
 
 
 def classify_asset(asset):
@@ -44,11 +39,6 @@ def classify_stage(stage, prompt):
     return "standard", "general planning"
 
 
-def check_keys(obj, allowed, context):
-    if not isinstance(obj, dict) or set(obj) - set(allowed):
-        raise ValueError(f"Invalid {context}, allowed keys: {sorted(allowed)}")
-
-
 class Router:
     def __init__(self, path=None):
         config = json.loads(Path(path).read_text(encoding="utf-8")) if path else {}
@@ -56,38 +46,8 @@ class Router:
         for section, value in config.items():
             if not isinstance(value, dict):
                 raise ValueError(f"{section} must be an object")
-        self.providers = dict(BUILTINS)
-        for name, spec in config.get("providers", {}).items():
-            if name in BUILTINS or not name or not isinstance(spec, dict):
-                raise ValueError(f"Invalid or reserved provider: {name}")
-            kind = spec.get("kind")
-            for field in ("api_key_env", "base_url_env", "model"):
-                if field in spec and (not isinstance(spec[field], str) or not spec[field].strip()):
-                    raise ValueError(f"Invalid {name}.{field}")
-            if kind in ("chat_completions", "images_generations"):
-                check_keys(spec, ("kind", "base_url_env", "api_key_env", "model"), name)
-                for field in ("base_url_env", "model"):
-                    if field not in spec:
-                        raise ValueError(f"{name} requires {field}")
-            elif kind == "mesh_command":
-                check_keys(spec, ("kind", "command", "timeout"), name)
-                if "timeout" in spec and (type(spec["timeout"]) is not int or spec["timeout"] <= 0):
-                    raise ValueError(f"Invalid {name}.timeout")
-                cmd = spec.get("command")
-                if not isinstance(cmd, list) or not cmd or not all(isinstance(x, str) and x for x in cmd):
-                    raise ValueError(f"{name} requires a command array")
-            elif kind == "hunyuan3d":
-                check_keys(spec, ("kind", "steps", "octree_resolution"), name)
-                for field in set(spec) - {"kind"}:
-                    if type(spec[field]) is not int or spec[field] < 1:
-                        raise ValueError(f"Invalid {name}.{field}")
-            elif kind == "codex":
-                check_keys(spec, ("kind", "model"), name)
-            elif kind == "placeholder":
-                check_keys(spec, ("kind",), name)
-            else:
-                raise ValueError(f"Unknown backend kind for {name}: {kind}")
-            self.providers[name] = spec
+        self.registry = BackendRegistry(config.get("providers", {}))
+        self.providers = self.registry.providers
 
         routes = config.get("routes", {})
         check_keys(routes, DEFAULTS, "routes")
@@ -97,11 +57,11 @@ class Router:
             check_keys(choices, LEVELS, task)
             self.routes[task] = {level: choices.get(level, default) for level in LEVELS}
             for name in self.routes[task].values():
-                self.validate(task, name)
+                self.registry.validate(task, name)
         self.stages = config.get("stages", {})
         check_keys(self.stages, STAGES, "stages")
         for name in self.stages.values():
-            self.validate("agent", name)
+            self.registry.validate("agent", name)
         self.assets = config.get("assets", {})
         for asset_id, override in self.assets.items():
             check_keys(override, ("image", "mesh", "difficulty"), asset_id)
@@ -110,16 +70,7 @@ class Router:
                     if name not in LEVELS:
                         raise ValueError(f"Invalid difficulty for {asset_id}: {name}")
                 else:
-                    self.validate(task, name)
-
-    def validate(self, task, name):
-        if not isinstance(name, str):
-            raise ValueError(f"Expected {task} provider name")
-        kind = self.providers.get(name, {}).get("kind")
-        if kind == "placeholder":
-            raise ValueError(f"{name} is a placeholder. Configure an adapter before routing to it.")
-        if kind not in KINDS[task]:
-            raise ValueError(f"Unsupported {task} provider: {name}")
+                    self.registry.validate(task, name)
 
     def active_names(self):
         names = {n for route in self.routes.values() for n in route.values()}

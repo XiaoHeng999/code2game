@@ -389,7 +389,7 @@ def smoke(args):
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["doctor", "smoke", "run", "images", "meshes", "routes"])
+    parser.add_argument("command", choices=["doctor", "smoke", "run", "images", "meshes", "routes", "backends"])
     parser.add_argument("--backend-config", default=os.environ.get("CODE2GAMES_BACKEND_CONFIG"))
     parser.add_argument("--demo", default="codex_demo")
     parser.add_argument("--codex", default="codex")
@@ -432,7 +432,8 @@ def main():
     if not 0 < args.codex_timeout < 290:
         raise ValueError("codex-timeout must be below the original VLM HTTP timeout (300 seconds)")
     try:
-        {"routes": preview_routes, "doctor": doctor, "smoke": smoke, "run": run_pipeline,
+        {"backends": lambda a: print(json.dumps(a.router.registry.describe(), indent=2)),
+         "routes": preview_routes, "doctor": doctor, "smoke": smoke, "run": run_pipeline,
          "images": generate_images, "meshes": generate_meshes}[args.command](args)
     except Exception as exc:
         failure = Path(get_staging_root(ROOT)) / "codex" / f"{args.command}-failure-{time.time_ns()}.json"
