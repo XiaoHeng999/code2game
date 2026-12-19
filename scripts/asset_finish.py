@@ -1,0 +1,84 @@
+"""Prepare independent static asset derivatives without changing source meshes."""
+from copy import deepcopy
+import json
+from pathlib import Path
+import subprocess
+from uuid import uuid4
+
+from backend_registry import check_keys
+
+
+def material_spec(spec, directory, job, asset):
+    check_keys(spec, ("color", "metallic", "roughness", "base_color_map", "normal_map", "texture_command"), "material")
+    result = dict(spec)
+    color = result.get("color", [1, 1, 1])
+    if not isinstance(color, list) or len(color) != 3:
+        raise ValueError("color must contain three linear RGB values")
+    for value in [*color, result.get("metallic", 0), result.get("roughness", .5)]:
+        if type(value) not in (float, int) or not 0 <= value <= 1:
+            raise ValueError("PBR values must be between 0 and 1")
+    if "texture_command" in result:
+        command = result.pop("texture_command")
+        if not isinstance(command, list) or not command or not all(isinstance(v, str) and v for v in command):
+            raise ValueError("texture_command must be a command array")
+        if "base_color_map" in spec:
+            raise ValueError("Choose either base_color_map or texture_command")
+        path = job / "base_color.png"
+        request = {"asset": asset, "output": str(path)}
+        subprocess.run(command, input=json.dumps(request), text=True, timeout=900, check=True)
+        result["base_color_map"] = str(path)
+    for key in ("base_color_map", "normal_map"):
+        if key in result:
+            path = (directory / result[key]).resolve(strict=True)
+            if not path.is_file():
+                raise ValueError(f"Missing texture: {path}")
+            result[key] = str(path)
+    return result
+
+
+def finish_assets(args, module):
+    from mesh_quality import inspect_glb_flat_base
+
+    plan = deepcopy(module.load_json(args.asset_plan or module.DEFAULT_ASSET_PLAN))
+    assets = module.load_assets(plan)
+    config = args.router.finishing
+    check_keys(config, ("materials", "assignments"), "finishing")
+    materials = config.get("materials", {})
+    assignments = config.get("assignments", {})
+    if not isinstance(assignments, dict) or not isinstance(materials, dict):
+        raise ValueError("Expected material and assignment dictionaries")
+    root = module.OUTPUT_DIR / "finished"
+    batch = root / uuid4().hex
+    tasks = []
+    for index, asset in enumerate(assets):
+        source = module.resolve_project_path(asset["expected_glb_path"]).resolve(strict=True)
+        job = batch / str(index)
+        job.mkdir(parents=True)
+        key = assignments.get(asset["asset_id"], assignments.get("*"))
+        material = None
+        if key is not None:
+            if key not in materials:
+                raise ValueError(f"Unknown material: {key}")
+            material = material_spec(materials[key], args.router.config_dir, job, asset)
+        tasks.append(dict(source=str(source), directory=str(job), material=material))
+        asset["expected_glb_path"] = str(job / "lod0.glb")
+        asset["source_glb"] = str(source)
+        asset["material_profile"] = key
+    if not tasks:
+        raise ValueError("Cannot finish an empty plan")
+    request = batch / "jobs.json"
+    request.write_text(json.dumps(tasks), encoding="utf-8")
+    subprocess.run([args.blender, "-b", "--factory-startup", "--python-exit-code", "1", "--python",
+                    str(Path(__file__).with_name("blender_finish.py")), "--", str(request)], check=True)
+    for asset in assets:
+        path = Path(asset["expected_glb_path"])
+        result = inspect_glb_flat_base(path, asset, y_up=True, limits=args.router.quality)
+        if not result["quality"]["passed"]:
+            raise ValueError(f"Rejected derivative {path}: {result['quality']['issues']}")
+        asset["finished_faces"] = result["face_count"]
+    output = root / "asset_plan.json"
+    tmp = batch / "asset_plan.json"
+    tmp.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(output)
+    print(f"Finished asset plan: {output}")
+    return output

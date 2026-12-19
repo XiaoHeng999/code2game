@@ -43,3 +43,14 @@ class ExtensionTests(unittest.TestCase):
         self.assertEqual(route["matched_name"], "chest")
         self.assertEqual(route["similarity"], 1)
         self.assertIsNone(router.asset("mesh", dict(asset_id="a", asset_name="chest"))["similarity"])
+
+    def test_material_contract(self):
+        from asset_finish import material_spec
+        import sys
+        self.assertEqual(material_spec({"metallic": .7}, self.root, self.root, {}), {"metallic": .7})
+        with self.assertRaises(ValueError):
+            material_spec({"color": [2, 0, 1]}, self.root, self.root, {})
+        worker = ("import json,sys; from PIL import Image; "
+                  "Image.new('RGB',(64,64)).save(json.load(sys.stdin)['output'])")
+        material = material_spec({"texture_command": [sys.executable, "-c", worker]}, self.root, self.root, {})
+        self.assertTrue(Path(material["base_color_map"]).is_file())

@@ -27,7 +27,7 @@ def classify_stage(stage, prompt):
 class Router:
     def __init__(self, path=None):
         config = json.loads(Path(path).read_text(encoding="utf-8")) if path else {}
-        check_keys(config, ("providers", "routes", "stages", "assets", "policy", "quality"), "backend config")
+        check_keys(config, ("providers", "routes", "stages", "assets", "policy", "quality", "finishing"), "backend config")
         for section, value in config.items():
             if not isinstance(value, dict):
                 raise ValueError(f"{section} must be an object")
@@ -36,6 +36,7 @@ class Router:
         self.config_dir = Path(path).resolve().parent if path else Path.cwd()
         self.libraries = {}
 
+        self.finishing = config.get("finishing", {})
         self.quality = config.get("quality", {})
         validate_limits(self.quality)
         policy = config.get("policy", {})
