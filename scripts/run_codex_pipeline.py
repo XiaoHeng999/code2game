@@ -82,7 +82,7 @@ def preview_routes(args):
     if args.asset_plan or plan.exists():
         for asset in module.load_assets(module.load_json(plan)):
             result["assets"].append({"asset_id": asset["asset_id"],
-                                     "image": args.router.asset("image", asset),
+                                     "image": args.router.asset("image", asset, bool(args.style_reference)),
                                      "mesh": args.router.asset("mesh", asset)})
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
@@ -104,7 +104,7 @@ def generate_images(args):
     images = reference_paths(module, assets)
     manifest_path = module.OUTPUT_DIR / "codex_image_manifest.json"
     manifest = {"provider": "codex_native_image", "model": "tool-managed-unverified", "assets": []}
-    if any(args.router.asset("image", a)["kind"] != "codex_native_image" for a in assets):
+    if any(args.router.asset("image", a, bool(args.style_reference))["kind"] != "codex_native_image" for a in assets):
         manifest.update(provider="routed", model="see assets")
     write_json(manifest_path, manifest)
     for asset, image in zip(assets, images):
@@ -114,7 +114,7 @@ def generate_images(args):
             entry = {"asset_id": asset["asset_id"], "status": "reused_unverified_provenance", "path": str(image)}
         else:
             print(f"Generating reference image: {asset['asset_id']}", flush=True)
-            route = args.router.asset("image", asset)
+            route = args.router.asset("image", asset, bool(args.style_reference))
             generator = backend(args, route, "images", image=True)
             entry = {"asset_id": asset["asset_id"], "status": "running", "route": route}
             manifest["assets"].append(entry)

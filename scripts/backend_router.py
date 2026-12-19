@@ -2,9 +2,9 @@
 import json
 from pathlib import Path
 import re
+import os
 
-from backend_registry import BackendRegistry, DEFAULTS, check_keys
-
+from backend_registry import BackendRegistry, DEFAULTS, KINDS, check_keys
 from difficulty import LEVELS, estimate, asset_level
 
 STAGES = ("scene_understanding", "rules", "placements", "asset_plan")
@@ -23,12 +23,22 @@ def classify_stage(stage, prompt):
 class Router:
     def __init__(self, path=None):
         config = json.loads(Path(path).read_text(encoding="utf-8")) if path else {}
-        check_keys(config, ("providers", "routes", "stages", "assets"), "backend config")
+        check_keys(config, ("providers", "routes", "stages", "assets", "policy"), "backend config")
         for section, value in config.items():
             if not isinstance(value, dict):
                 raise ValueError(f"{section} must be an object")
         self.registry = BackendRegistry(config.get("providers", {}))
         self.providers = self.registry.providers
+
+        policy = config.get("policy", {})
+        check_keys(policy, ("weights", "ratings"), "policy")
+        self.weights = policy.get("weights", {})
+        self.ratings = policy.get("ratings", {})
+        check_keys(self.ratings, self.providers, "ratings")
+        for scores in [self.weights, *self.ratings.values()]:
+            check_keys(scores, ("quality", "cost", "latency"), "scores")
+            if any(type(x) not in (float, int) or not 0 <= x <= 1 for x in scores.values()):
+                raise ValueError("Policy values must be in [0, 1]")
 
         routes = config.get("routes", {})
         check_keys(routes, DEFAULTS, "routes")
@@ -36,9 +46,15 @@ class Router:
         for task, default in DEFAULTS.items():
             choices = routes.get(task, {})
             check_keys(choices, LEVELS, task)
-            self.routes[task] = {level: choices.get(level, default) for level in LEVELS}
-            for name in self.routes[task].values():
-                self.registry.validate(task, name)
+            self.routes[task] = {}
+            for level in LEVELS:
+                value = choices.get(level, default)
+                candidates = value if isinstance(value, list) else [value]
+                if not candidates:
+                    raise ValueError(f"Empty route: {task}.{level}")
+                for name in candidates:
+                    self.registry.validate(task, name)
+                self.routes[task][level] = candidates
         self.stages = config.get("stages", {})
         check_keys(self.stages, STAGES, "stages")
         for name in self.stages.values():
@@ -54,7 +70,7 @@ class Router:
                     self.registry.validate(task, name)
 
     def active_names(self):
-        names = {n for route in self.routes.values() for n in route.values()}
+        names = {n for route in self.routes.values() for group in route.values() for n in group}
         names.update(self.stages.values())
         names.update(n for spec in self.assets.values() for k, n in spec.items() if k != "difficulty")
         return names
@@ -62,20 +78,43 @@ class Router:
     def uses(self, kind):
         return any(self.providers[n]["kind"] == kind for n in self.active_names())
 
-    def decision(self, task, level, reason, override):
+    def assess(self, name, asset, references, alternatives):
+        spec = self.providers[name]
+        kind = KINDS[spec["kind"]]
+        if references and kind.task == "image" and not kind.supports_references:
+            return {"rejected": "style-reference unsupported"}
+        if alternatives and any(k in spec and not os.environ.get(spec[k]) for k in ("base_url_env", "api_key_env")):
+            return {"rejected": "gateway environment missing"}
+        return {}
+
+    def score(self, name):
+        rating = self.ratings.get(name, {})
+        return sum(weight * rating.get(key, 0.5) * (1 if key == "quality" else -1)
+                   for key, weight in self.weights.items())
+
+    def decision(self, task, level, reason, override, asset=None, references=False):
         if level not in LEVELS:
             raise ValueError(f"Invalid difficulty: {level}. Choose from {LEVELS}")
-        name = override or self.routes[task][level]
-        return {"difficulty": level, "reason": reason, "provider": name,
-                "kind": self.providers[name]["kind"], "override": override is not None}
+        names = [override] if override else self.routes[task][level]
+        evaluations = []
+        for name in names:
+            info = self.assess(name, asset, references, len(names) > 1)
+            evaluations.append({"provider": name, "score": self.score(name), **info})
+        eligible = [item for item in evaluations if "rejected" not in item]
+        if not eligible:
+            raise ValueError(f"No eligible {task} backend: {evaluations}")
+        selected = max(eligible, key=lambda item: item["score"])
+        kind = self.providers[selected["provider"]]["kind"]
+        return {**selected, "difficulty": level, "reason": reason, "kind": kind,
+                "override": override is not None, "candidates": evaluations}
 
     def stage(self, stage, prompt):
         return self.decision("agent", *classify_stage(stage, prompt), self.stages.get(stage))
 
-    def asset(self, task, asset):
+    def asset(self, task, asset, references=False):
         override = self.assets.get(asset["asset_id"], {})
         dimensions = estimate(asset)
         level, reason = asset_level(task, asset, dimensions)
         if "difficulty" in override:
             level, reason = override["difficulty"], "configured difficulty"
-        return dict(self.decision(task, level, reason, override.get(task)), dimensions=dimensions)
+        return dict(self.decision(task, level, reason, override.get(task), asset, references), dimensions=dimensions)
