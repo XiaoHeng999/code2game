@@ -812,10 +812,13 @@ def process_asset(generate_mesh, asset, args, manifest, route=None):
             attempt = {"provider": choice["provider"] if choice else "hunyuan3d"}
             entry["attempts"].append(attempt)
             write_manifest(manifest)
-            download_path = generate_mesh(asset, reference_image_path, args, entry, manifest)
-            attempt["path"] = str(download_path)
+            started = time.monotonic()
+            passed = False
             try:
+                download_path = generate_mesh(asset, reference_image_path, args, entry, manifest)
+                attempt["path"] = str(download_path)
                 check = enforce_glb_base_check(download_path, asset, local, args.quality, attempt)
+                passed = True
             except QualityError as exc:
                 attempt["error"] = str(exc)
                 if index + 1 == len(choices):
@@ -825,6 +828,13 @@ def process_asset(generate_mesh, asset, args, manifest, route=None):
                 for key in ("hunyuan_file_out", "hunyuan_file_out2", "seed", "mesh_stats"):
                     entry.pop(key, None)
                 continue
+            finally:
+                attempt["elapsed_seconds"] = time.monotonic() - started
+                if args.history and choice:
+                    try:
+                        args.history.record(choice, passed, attempt["elapsed_seconds"])
+                    except Exception as exc:
+                        attempt["history_warning"] = str(exc)
             entry["quality"] = attempt["quality"]
             entry["glb_base_check"] = check
             entry["export_download_path"] = str(download_path)
@@ -860,9 +870,10 @@ def hunyuan_generator():
     return generate
 
 
-def main(argv=None, generate_mesh=None, uses_hunyuan=True, routes=None, quality=None):
+def main(argv=None, generate_mesh=None, uses_hunyuan=True, routes=None, quality=None, history=None):
     args = parse_args(argv)
     args.quality = quality or {}
+    args.history = history
     if uses_hunyuan:
         set_safe_cache_env()
     ensure_dirs()

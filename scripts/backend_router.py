@@ -7,6 +7,7 @@ import os
 from backend_registry import BackendRegistry, DEFAULTS, KINDS, check_keys
 from asset_library import AssetLibrary
 from mesh_quality import validate_limits
+from routing_history import RoutingHistory
 from procedural_mesh import match_shape
 from difficulty import LEVELS, estimate, asset_level
 
@@ -38,7 +39,12 @@ class Router:
         self.quality = config.get("quality", {})
         validate_limits(self.quality)
         policy = config.get("policy", {})
-        check_keys(policy, ("weights", "ratings"), "policy")
+        check_keys(policy, ("weights", "ratings", "history"), "policy")
+        self.history = None
+        if "history" in policy:
+            if not isinstance(policy["history"], str) or not policy["history"].strip():
+                raise ValueError("policy.history must be a SQLite file path")
+            self.history = RoutingHistory(self.config_dir / policy["history"])
         self.weights = policy.get("weights", {})
         self.ratings = policy.get("ratings", {})
         check_keys(self.ratings, self.providers, "ratings")
@@ -108,8 +114,7 @@ class Router:
             return {"rejected": "gateway environment missing"}
         return {}
 
-    def score(self, name):
-        rating = self.ratings.get(name, {})
+    def score(self, rating):
         return sum(weight * rating.get(key, 0.5) * (1 if key == "quality" else -1)
                    for key, weight in self.weights.items())
 
@@ -122,7 +127,11 @@ class Router:
             info = self.assess(name, asset, references, len(names) > 1)
             if name == "procedural" and level != "simple":
                 info = {"rejected": "requires simple mesh difficulty"}
-            evaluations.append({"provider": name, "score": self.score(name), **info})
+            rating = self.ratings.get(name, {})
+            if task == "mesh" and self.history:
+                rating, observed = self.history.adjust(name, level, rating)
+                info.update(observed)
+            evaluations.append({"provider": name, "score": self.score(rating), **info})
         eligible = [item for item in evaluations if "rejected" not in item]
         if not eligible:
             raise ValueError(f"No eligible {task} backend: {evaluations}")
