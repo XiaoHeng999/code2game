@@ -41,3 +41,15 @@ class AdaptiveTests(unittest.TestCase):
             self.assertIn("rejected", router.asset("image", asset)["candidates"][1])
         with self.assertRaises(ValueError):
             self.router(policy={"weights": {"cost": -1}})
+
+    def test_prop_geometry(self):
+        import trimesh
+        from procedural_mesh import SHAPES, generate_prop
+        with tempfile.TemporaryDirectory() as folder:
+            for shape in SHAPES:
+                path = generate_prop(Path(folder), shape, {"expected_size_meters": [2, 1, 3]})
+                self.assertGreater(path.stat().st_size, 1024, shape)
+                mesh = trimesh.load(str(path), force="mesh")
+                self.assertAlmostEqual(mesh.bounds[0, 1], 0, places=5)
+                self.assertEqual(mesh.extents.round(4).tolist(), [2, 3, 1])
+                self.assertEqual(mesh.visual.kind, "vertex")
