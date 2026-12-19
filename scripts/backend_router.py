@@ -167,7 +167,19 @@ class Router:
     def plan(self, asset, references=False):
         mesh = self.asset("mesh", asset, references)
         image = self.asset("image", asset, references) if mesh["requires_image"] else None
-        return {"asset_id": asset["asset_id"], "mesh": mesh, "image": image}
+        plan = {"asset_id": asset["asset_id"], "mesh": mesh, "image": image}
+        if self.finishing:
+            assignments = self.finishing.get("assignments", {})
+            key = assignments.get(asset["asset_id"], assignments.get("*"))
+            spec = self.finishing.get("materials", {}).get(key, {})
+            mesh_options = self.finishing.get("mesh", {})
+            plan["finishing"] = {
+                "material": key,
+                "texture_provider": spec.get("texture_provider"),
+                "runs_texture_command": "texture_command" in spec,
+                "mesh": mesh_options.get(asset["asset_id"], mesh_options.get("*", {})),
+            }
+        return plan
 
 
 def needs_hunyuan(routes):

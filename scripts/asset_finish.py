@@ -25,7 +25,7 @@ def material_spec(spec, directory, job, asset, args=None):
     if "texture_provider" in result:
         name = result.pop("texture_provider")
         args.router.registry.validate("image", name)
-        details = result.pop("texture_prompt", asset["generation_prompt_en"])
+        details = result.pop("texture_prompt", None) or asset["generation_prompt_en"]
         prompt = ("Generate one square, seamless tileable PBR base color texture. Flat orthographic "
                   "surface scan, no lighting, shadows, borders, perspective, labels or objects. "
                   "Material description: " + details)

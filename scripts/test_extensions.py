@@ -112,3 +112,12 @@ class ExtensionTests(unittest.TestCase):
                                  self.root, self.root, {"generation_prompt_en": "wood"}, args)
             self.assertTrue(Path(spec["base_color_map"]).exists())
             self.assertTrue((self.root / "texture_record.json").exists())
+
+    def test_preview_reveals_texture_calls(self):
+        self.config.write_text(json.dumps({"finishing": {
+            "assignments": {"*": "wood"},
+            "materials": {"wood": {"texture_provider": "codex_native_image"}}
+        }, "routes": {"mesh": {"simple": "procedural"}}}))
+        plan = Router(self.config).plan({"asset_id": "a", "asset_name": "chest"})
+        self.assertIsNone(plan["image"])
+        self.assertEqual(plan["finishing"]["texture_provider"], "codex_native_image")
