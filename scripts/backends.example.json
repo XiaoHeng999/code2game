@@ -1,0 +1,18 @@
+{
+  "providers": {
+    "hunyuan_fast": {"kind": "hunyuan3d", "steps": 15},
+    "hunyuan_detail": {"kind": "hunyuan3d", "steps": 40},
+    "kimi": {"kind": "chat_completions", "base_url_env": "KIMI_BASE_URL", "api_key_env": "KIMI_API_KEY", "model": "replace-with-deployment-id"},
+    "claude": {"kind": "chat_completions", "base_url_env": "CLAUDE_GATEWAY_URL", "api_key_env": "CLAUDE_GATEWAY_KEY", "model": "replace-with-deployment-id"},
+    "flux": {"kind": "images_generations", "base_url_env": "IMAGE_GATEWAY_URL", "api_key_env": "IMAGE_GATEWAY_KEY", "model": "flux"},
+    "gpt-image-2": {"kind": "images_generations", "base_url_env": "IMAGE_GATEWAY_URL", "api_key_env": "IMAGE_GATEWAY_KEY", "model": "gpt-image-2"},
+    "z-image": {"kind": "images_generations", "base_url_env": "IMAGE_GATEWAY_URL", "api_key_env": "IMAGE_GATEWAY_KEY", "model": "z-image"},
+    "meshy": {"kind": "placeholder"},
+    "tripo": {"kind": "placeholder"}
+  },
+  "routes": {
+    "mesh": {"simple": "hunyuan_fast", "standard": "hunyuan3d", "complex": "hunyuan_detail"}
+  },
+  "stages": {},
+  "assets": {}
+}
