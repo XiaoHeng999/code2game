@@ -259,7 +259,9 @@ def stage_commands(args):
     stage_plan = plan
     stage_options = []
     if args.router.finishing:
-        mesh_cmd += ["--blender", args.blender]
+        mesh_cmd += ["--blender", args.blender, "--codex", args.codex, "--image-timeout", str(args.image_timeout)]
+        if args.codex_model:
+            mesh_cmd += ["--codex-model", args.codex_model]
         stage_plan = staging / "asset_generation/finished/asset_plan.json"
         mesh_outputs.append(stage_plan)
         stage_options = ["--asset_plan", stage_plan]

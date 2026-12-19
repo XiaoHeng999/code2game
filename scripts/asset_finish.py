@@ -6,10 +6,11 @@ import subprocess
 from uuid import uuid4
 
 from backend_registry import check_keys
+from backend_adapters import make_backend
 
 
-def material_spec(spec, directory, job, asset):
-    check_keys(spec, ("color", "metallic", "roughness", "base_color_map", "normal_map", "texture_command"), "material")
+def material_spec(spec, directory, job, asset, args=None):
+    check_keys(spec, ("color", "metallic", "roughness", "base_color_map", "normal_map", "texture_command", "texture_provider", "texture_prompt"), "material")
     result = dict(spec)
     color = result.get("color", [1, 1, 1])
     if not isinstance(color, list) or len(color) != 3:
@@ -17,12 +18,27 @@ def material_spec(spec, directory, job, asset):
     for value in [*color, result.get("metallic", 0), result.get("roughness", .5)]:
         if type(value) not in (float, int) or not 0 <= value <= 1:
             raise ValueError("PBR values must be between 0 and 1")
+    if sum(key in spec for key in ("texture_provider", "texture_command", "base_color_map")) > 1:
+        raise ValueError("Choose a single source for the base color texture")
+    if "texture_prompt" in spec and "texture_provider" not in spec:
+        raise ValueError("texture_prompt requires texture_provider")
+    if "texture_provider" in result:
+        name = result.pop("texture_provider")
+        args.router.registry.validate("image", name)
+        details = result.pop("texture_prompt", asset["generation_prompt_en"])
+        prompt = ("Generate one square, seamless tileable PBR base color texture. Flat orthographic "
+                  "surface scan, no lighting, shadows, borders, perspective, labels or objects. "
+                  "Material description: " + details)
+        provider = make_backend(args.router, {"provider": name}, job / "textures",
+                                args.image_timeout, args.codex, args.codex_model)
+        target = job / "base_color.png"
+        record = provider.generate_image(prompt, target)
+        (job / "texture_record.json").write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+        result["base_color_map"] = str(target)
     if "texture_command" in result:
         command = result.pop("texture_command")
         if not isinstance(command, list) or not command or not all(isinstance(v, str) and v for v in command):
             raise ValueError("texture_command must be a command array")
-        if "base_color_map" in spec:
-            raise ValueError("Choose either base_color_map or texture_command")
         path = job / "base_color.png"
         request = {"asset": asset, "output": str(path)}
         subprocess.run(command, input=json.dumps(request), text=True, timeout=900, check=True)
@@ -77,7 +93,7 @@ def finish_assets(args, module):
         if key is not None:
             if key not in materials:
                 raise ValueError(f"Unknown material: {key}")
-            material = material_spec(materials[key], args.router.config_dir, job, asset)
+            material = material_spec(materials[key], args.router.config_dir, job, asset, args)
         options = mesh_options(mesh.get(asset["asset_id"], mesh.get("*", {})))
         if "quad_faces" in options and material is None:
             raise ValueError("QuadriFlow needs a replacement material because it discards UVs")

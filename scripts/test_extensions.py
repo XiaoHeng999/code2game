@@ -96,3 +96,19 @@ class ExtensionTests(unittest.TestCase):
         plan["assets"][0]["expected_glb_path"] = "missing.glb"
         with self.assertRaises(FileNotFoundError):
             build_ir(stage, self.root, plan)
+
+    def test_ai_texture_backend(self):
+        from asset_finish import material_spec
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        args = SimpleNamespace(router=Router(), image_timeout=20, codex="codex", codex_model=None)
+        with patch("asset_finish.make_backend") as factory:
+            def generate(prompt, target):
+                self.assertIn("tileable", prompt)
+                target.write_bytes(b"test")
+                return {"provider": "fixture"}
+            factory.return_value.generate_image.side_effect = generate
+            spec = material_spec({"texture_provider": "codex_native_image", "texture_prompt": "oak"},
+                                 self.root, self.root, {"generation_prompt_en": "wood"}, args)
+            self.assertTrue(Path(spec["base_color_map"]).exists())
+            self.assertTrue((self.root / "texture_record.json").exists())
