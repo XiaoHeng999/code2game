@@ -145,3 +145,22 @@ class AdaptiveTests(unittest.TestCase):
             self.assertNotEqual(child.returncode, 0)
             self.assertEqual(dest.read_bytes(), glb.read_bytes())
             self.assertEqual(len(json.loads(manifest.read_text())["assets"][0]["attempts"]), 1)
+
+    def test_external_plan_and_report(self):
+        from build_pipeline_report import stage_files, mesh_summary
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            plan = root / "custom.json"
+            path = root / "result.glb"
+            path.touch()
+            plan.write_text(json.dumps({"assets": [{"expected_glb_path": str(path)}]}))
+            command = ["meshes", "--asset-plan", str(plan)]
+            self.assertIn(plan, stage_files(root, 8, "inputs", command))
+            self.assertIn(path, stage_files(root, 8, "outputs", command))
+            entry = {"asset_id": "<test>", "route": {"difficulty": "simple"},
+                     "attempts": [{"provider": "first"}, {"provider": "other"}]}
+            manifest = root / "asset_generation/asset_generation_manifest.json"
+            manifest.parent.mkdir()
+            manifest.write_text(json.dumps({"assets": [entry]}))
+            self.assertIn("first → other", mesh_summary(root))
+            self.assertIn("&lt;test&gt;", mesh_summary(root))

@@ -44,12 +44,15 @@ def files(run, patterns):
 def stage_files(run, number, direction, command=()):
     result = files(run, STAGES[number-1][1 if direction == "inputs" else 2])
     if direction == "inputs":
-        for flag in ("-b", "--scene_blend", "--npc_fbx", "--profile", "--style-reference"):
+        for flag in ("-b", "--scene_blend", "--npc_fbx", "--profile", "--style-reference", "--asset-plan"):
             for i, arg in enumerate(command[:-1]):
                 if arg == flag and Path(command[i+1]).is_file():
                     result.append(Path(command[i+1]).resolve())
     if (direction == "outputs" and number == 8) or (direction == "inputs" and number == 9):
-        plan = read(run / "asset_realization/asset_plan.json", {})
+        plan_path = run / "asset_realization/asset_plan.json"
+        if number == 8 and "--asset-plan" in command[:-1]:
+            plan_path = Path(command[command.index("--asset-plan") + 1])
+        plan = read(plan_path, {})
         for asset in plan.get("assets", []):
             path = ROOT / asset.get("expected_glb_path", "__missing__")
             if path.is_file():
@@ -128,6 +131,28 @@ class Renderer:
         return ''.join(result) or '<p class="muted">本阶段未记录文件。</p>'
 
 
+def mesh_summary(run):
+    manifest = read(run / "asset_generation/asset_generation_manifest.json", {})
+    rows = []
+    for entry in manifest.get("assets", []):
+        if "route" not in entry:
+            continue
+        attempts = entry.get("attempts", [])
+        providers = " → ".join(a["provider"] for a in attempts)
+        if entry.get("status") == "skipped":
+            providers = "复用已有文件"
+        quality = entry.get("quality", {})
+        passed = {True: "通过", False: "未通过"}.get(quality.get("passed"), "未评估")
+        cells = [entry.get("asset_id"), entry["route"]["difficulty"], providers or "未执行",
+                 (entry.get("glb_base_check") or {}).get("face_count", "—"), passed, entry.get("status")]
+        rows.append("<tr>" + "".join("<td>" + html.escape(str(c)) + "</td>" for c in cells) + "</tr>")
+    if not rows:
+        return ""
+    return ('<section><h2>当前资产的建模与检查结果</h2><div style="overflow:auto"><table>'
+            '<tr><th>资产</th><th>难度</th><th>执行顺序</th><th>三角面数</th><th>几何检查</th><th>状态</th></tr>'
+            + "".join(rows) + "</table></div></section>")
+
+
 def build_report(run):
     run = Path(run).resolve()
     output = run / "pipeline_report/index.html"
@@ -137,6 +162,7 @@ def build_report(run):
     content = '<p>逐阶段输入 / 输出 · 每次模型调用 · 原图与原始数据。可离线打开；所有内容来自本地记录，不重新调用模型。</p>'
     content += '<nav><a href="#current">阶段产物</a><a href="#runs">执行历史</a><a href="#calls">模型调用</a>'+r.link(run.parent/"pipeline_runs.html", "所有实验")+'</nav>'
     content += '<p class="muted">阶段产物区展示当前文件；旧运行没有快照时不能证明它是当次输出。新运行保存文本和图片快照，大型 blend/GLB/视频只记录链接和哈希。失败阶段的执行后快照可能含旧文件或不完整产物。成功状态不等于视觉一致或完整可玩。</p>'
+    content += mesh_summary(run)
     if (run/"consistency_review/index.html").is_file():
         content += '<p>'+r.link(run/"consistency_review/index.html", "打开同机位一致性对照")+'</p>'
     content += '<section id="current"><h2>阶段产物 · 当前目录</h2>'
@@ -145,7 +171,7 @@ def build_report(run):
         status = entries[-1].get("status", "unknown") if entries else "无执行记录"
         cmd = entries[-1].get("command", []) if entries else []
         content += f'<details><summary>{number:02d} · {name} · {html.escape(status)}</summary><h3>输入文件</h3>'
-        content += r.artifacts(stage_files(run, number, "inputs", cmd))+'<h3>输出文件</h3>'+r.artifacts(stage_files(run, number, "outputs"))+'</details>'
+        content += r.artifacts(stage_files(run, number, "inputs", cmd))+'<h3>输出文件</h3>'+r.artifacts(stage_files(run, number, "outputs", cmd))+'</details>'
     content += '</section>'
     review = files(run, ["consistency_review/*.png"])
     if review:
