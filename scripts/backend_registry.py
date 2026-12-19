@@ -47,7 +47,14 @@ class BackendRegistry:
                     if field not in spec:
                         raise ValueError(f"{name} requires {field}")
             elif kind == "library":
-                check_keys(spec, ("kind", "catalog"), name)
+                check_keys(spec, ("kind", "catalog", "embedding_command", "min_similarity"), name)
+                if "embedding_command" in spec or "min_similarity" in spec:
+                    cmd = spec.get("embedding_command")
+                    if not isinstance(cmd, list) or not cmd or not all(isinstance(v, str) and v for v in cmd):
+                        raise ValueError(f"{name} requires an embedding_command array")
+                    score = spec.get("min_similarity")
+                    if type(score) not in (float, int) or not 0 <= score <= 1:
+                        raise ValueError(f"{name} requires min_similarity in [0, 1]")
                 if not isinstance(spec.get("catalog"), str) or not spec["catalog"].strip():
                     raise ValueError(f"{name} requires a catalog")
             elif kind == "mesh_command":

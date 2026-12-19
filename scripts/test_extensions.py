@@ -27,3 +27,19 @@ class ExtensionTests(unittest.TestCase):
         next_route = Router(self.config).asset("mesh", asset)
         self.assertEqual(next_route["provider"], "hunyuan3d")
         self.assertEqual(next_route["candidates"][0]["observed"]["samples"], 1)
+
+    def test_semantic_library(self):
+        import sys
+        from procedural_mesh import generate_prop
+        source = generate_prop(self.root, "chest", {})
+        catalog = [{"name": "chest", "path": str(source)}, {"name": "horse", "path": "missing.glb"}]
+        (self.root / "lib.json").write_text(json.dumps(catalog))
+        worker = "import json,sys; print(json.dumps([[0,1] if 'horse' in t else [1,0] for t in json.load(sys.stdin)]))"
+        provider = dict(kind="library", catalog="lib.json", embedding_command=[sys.executable, "-c", worker],
+                        min_similarity=.9)
+        self.config.write_text(json.dumps(dict(providers={"lib": provider}, assets={"a": {"mesh": "lib"}})))
+        router = Router(self.config)
+        route = router.asset("mesh", dict(asset_id="a", asset_name="木制宝箱"))
+        self.assertEqual(route["matched_name"], "chest")
+        self.assertEqual(route["similarity"], 1)
+        self.assertIsNone(router.asset("mesh", dict(asset_id="a", asset_name="chest"))["similarity"])

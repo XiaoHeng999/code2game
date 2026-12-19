@@ -103,7 +103,7 @@ class Router:
             return {"rejected": "local geometry cannot transfer a style reference"}
         if spec["kind"] == "library":
             if name not in self.libraries:
-                self.libraries[name] = AssetLibrary(self.config_dir / spec["catalog"])
+                self.libraries[name] = AssetLibrary(self.config_dir / spec["catalog"], spec)
             return self.libraries[name].lookup(asset, self.quality)
         if spec["kind"] == "procedural":
             shape = match_shape(asset, estimate(asset))
