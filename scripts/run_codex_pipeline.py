@@ -157,6 +157,8 @@ def generate_meshes(args):
 
     def generate_mesh(asset, reference, options, entry, manifest):
         route = entry["route"]
+        if route["kind"] == "library":
+            return Path(route["source"])
         if route["kind"] == "procedural":
             return generate_prop(module.OUTPUT_DIR / "mesh_jobs", route["shape"], asset)
         spec = args.router.providers[route["provider"]]

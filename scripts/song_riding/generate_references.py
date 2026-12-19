@@ -21,10 +21,14 @@ ASSETS = [
 def generate(asset, router):
     aid, name, size, prompt = asset
     dest = OUT / 'asset_generation/reference_images' / (aid + '_' + name.replace(' ', '_') + '.png')
+    plan = router.plan({"asset_id": aid, "asset_name": name, "expected_size_meters": size,
+                        "flat_base_policy": "allow", "asset_role": "animated_character_source",
+                        "generation_prompt_en": prompt})
+    if not plan["image"]:
+        return {"asset_id": aid, "status": "not_required", "mesh_route": plan["mesh"]}
     if dest.exists():
         return {'asset_id': aid, 'path': str(dest), 'status': 'existing_not_regenerated'}
-    route = router.asset("image", {"asset_id": aid, "asset_name": name,
-                                   "asset_role": "animated_character_source", "generation_prompt_en": prompt})
+    route = plan["image"]
     backend = make_backend(router, route, OUT / 'codex/images', timeout=900)
     entry = backend.generate_image(prompt, dest)
     return dict(entry, asset_id=aid, status='succeeded', route=route)

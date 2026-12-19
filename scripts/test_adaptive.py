@@ -79,3 +79,21 @@ class AdaptiveTests(unittest.TestCase):
             result = json.loads((out / "asset_generation_manifest.json").read_text())
             self.assertEqual(len(result["assets"]), len(assets))
             self.assertTrue(all(e["status"] == "success" for e in result["assets"]))
+
+    def test_library_match_and_fallback(self):
+        from procedural_mesh import generate_prop
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            glb = generate_prop(root, "chest", {})
+            catalog = root / "catalog.json"
+            item = {"name": "箱子", "aliases": ["Wooden Chest"], "style": "Song", "role": "goal"}
+            catalog.write_text(json.dumps([dict(item, path="bad.glb"), dict(item, path=str(glb.relative_to(root)))]))
+            router = self.router(providers={"stock": {"kind": "library", "catalog": str(catalog)}},
+                                 routes={"mesh": {"simple": ["stock", "procedural", "hunyuan3d"]}})
+            asset = dict(asset_id="a", asset_name="wooden_chest", style="Song", asset_role="goal")
+            plan = router.plan(asset)
+            self.assertIsNone(plan["image"])
+            self.assertEqual(plan["mesh"]["source"], str(glb))
+            self.assertEqual(len(plan["mesh"]["excluded_files"]), 1)
+            self.assertEqual(router.plan(dict(asset, style="modern"))["mesh"]["provider"], "procedural")
+            self.assertEqual(router.plan(asset, references=True)["mesh"]["provider"], "hunyuan3d")

@@ -5,6 +5,7 @@ import re
 import os
 
 from backend_registry import BackendRegistry, DEFAULTS, KINDS, check_keys
+from asset_library import AssetLibrary
 from procedural_mesh import match_shape
 from difficulty import LEVELS, estimate, asset_level
 
@@ -30,6 +31,8 @@ class Router:
                 raise ValueError(f"{section} must be an object")
         self.registry = BackendRegistry(config.get("providers", {}))
         self.providers = self.registry.providers
+        self.config_dir = Path(path).resolve().parent if path else Path.cwd()
+        self.libraries = {}
 
         policy = config.get("policy", {})
         check_keys(policy, ("weights", "ratings"), "policy")
@@ -87,6 +90,10 @@ class Router:
         kind = KINDS[spec["kind"]]
         if references and kind.local_geometry:
             return {"rejected": "local geometry cannot transfer a style reference"}
+        if spec["kind"] == "library":
+            if name not in self.libraries:
+                self.libraries[name] = AssetLibrary(self.config_dir / spec["catalog"])
+            return self.libraries[name].lookup(asset)
         if spec["kind"] == "procedural":
             shape = match_shape(asset, estimate(asset))
             return {"shape": shape} if shape else {"rejected": "no compatible static prop"}

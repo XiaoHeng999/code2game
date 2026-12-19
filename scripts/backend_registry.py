@@ -19,6 +19,7 @@ KINDS = {
     "codex_native_image": BackendKind("image", supports_references=True),
     "images_generations": BackendKind("image"),
     "hunyuan3d": BackendKind("mesh", requires_image=True),
+    "library": BackendKind("mesh", local_geometry=True),
     "procedural": BackendKind("mesh", local_geometry=True),
     "mesh_command": BackendKind("mesh", requires_image=True),
     "placeholder": BackendKind("unavailable"),
@@ -45,6 +46,10 @@ class BackendRegistry:
                 for field in ("base_url_env", "model"):
                     if field not in spec:
                         raise ValueError(f"{name} requires {field}")
+            elif kind == "library":
+                check_keys(spec, ("kind", "catalog"), name)
+                if not isinstance(spec.get("catalog"), str) or not spec["catalog"].strip():
+                    raise ValueError(f"{name} requires a catalog")
             elif kind == "mesh_command":
                 check_keys(spec, ("kind", "command", "timeout"), name)
                 if "timeout" in spec and (type(spec["timeout"]) is not int or spec["timeout"] <= 0):
