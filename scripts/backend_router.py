@@ -5,28 +5,9 @@ import re
 
 from backend_registry import BackendRegistry, DEFAULTS, check_keys
 
-LEVELS = ("simple", "standard", "complex")
+from difficulty import LEVELS, estimate, asset_level
+
 STAGES = ("scene_understanding", "rules", "placements", "asset_plan")
-
-
-def classify_asset(asset):
-    if "difficulty" in asset:
-        return asset["difficulty"], "asset.difficulty"
-    name = str(asset.get("asset_name", "")).lower()
-    role = str(asset.get("asset_role", "")).lower()
-    prompt = str(asset.get("generation_prompt_en", "")).lower()
-    if "character" in role or re.search(
-        r"\b(horse|rider|person|character|humanoid|animal|dragon|creature|monster|warrior|robot|vehicle)\b|人物|角色|战马|怪物|载具",
-        name,
-    ):
-        return "complex", "character, creature or vehicle"
-    # Avoid counting common negative clauses such as "no people, no characters".
-    design = re.sub(r"\b(?:no|without|avoid)\b[^.;\n]*", "", prompt)
-    if re.search(r"\b(anatom\w*|articulated|intricate|mechanism|rigged|horse|humanoid|creature|dragon|character|vehicle)\b|精密|关节|骨骼|复杂", design):
-        return "complex", "anatomy, articulation or intricate detail"
-    if re.search(r"\b(box|chest|crate|barrel|cube|sphere|ball|coin|rock|cylinder|cone|plank)\b|箱子|木箱|宝箱|球体|石头|圆柱", name + " " + design):
-        return "simple", "basic geometry or common prop"
-    return "standard", "unknown geometry"
 
 
 def classify_stage(stage, prompt):
@@ -93,7 +74,8 @@ class Router:
 
     def asset(self, task, asset):
         override = self.assets.get(asset["asset_id"], {})
-        level, reason = classify_asset(asset)
+        dimensions = estimate(asset)
+        level, reason = asset_level(task, asset, dimensions)
         if "difficulty" in override:
             level, reason = override["difficulty"], "configured difficulty"
-        return self.decision(task, level, reason, override.get(task))
+        return dict(self.decision(task, level, reason, override.get(task)), dimensions=dimensions)
