@@ -72,3 +72,27 @@ class ExtensionTests(unittest.TestCase):
         self.assertEqual(plan.parent.name, "finished")
         self.assertIn(str(plan), stages[8][1])
         self.assertIn(str(plan), stages[10][1])
+
+    def test_game_ir(self):
+        from game_ir import build_ir, validate_ir
+        stage = self.root / "demo"
+        (stage / "asset_placement").mkdir(parents=True)
+        (stage / "gameplay_path").mkdir()
+        (self.root / "test.glb").write_bytes(b"fixture")
+        plan = {"assets": [dict(asset_id="a", asset_name="rock", expected_glb_path="test.glb",
+                                expected_size_meters=[1, 2, 3], placement_ids=["p"])]}
+        instance = dict(placement_id="p", element_type="landmark", asset_id="a", world_xyz=[1, 2, 3])
+        (stage / "asset_placement/asset_placement_report.json").write_text(json.dumps(
+            dict(ok=True, placements=[instance])))
+        (stage / "gameplay_path/gameplay_path.json").write_text(json.dumps(
+            dict(fps=24, beats=[{"placement_id": "p", "asset_id": "a"}])))
+        result = build_ir(stage, self.root, plan)
+        self.assertEqual(result["assets"][0]["mesh"], "../test.glb")
+        self.assertEqual(result["instances"][0]["position_m"], [1, 2, 3])
+        self.assertFalse(build_ir(stage, self.root, plan, assets_only=True)["timeline"])
+        result["timeline"]["beats"][0]["asset_id"] = "invalid"
+        with self.assertRaisesRegex(ValueError, "Dangling asset"):
+            validate_ir(result)
+        plan["assets"][0]["expected_glb_path"] = "missing.glb"
+        with self.assertRaises(FileNotFoundError):
+            build_ir(stage, self.root, plan)

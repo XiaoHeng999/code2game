@@ -244,6 +244,7 @@ def main():
             "npc_armature": armature.name,
             "npc_meshes": [mesh.name for mesh in meshes],
             "npc_height_m": float(args.npc_height_m),
+            "yaw_degrees": float(args.npc_yaw_offset_degrees),
             "spawn_anchor": anchor.name,
             "spawn_element_type": element_type,
             "spawn_position": [round(float(value), 6) for value in root.location],

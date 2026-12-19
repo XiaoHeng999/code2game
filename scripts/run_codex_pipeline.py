@@ -23,6 +23,7 @@ from build_pipeline_report import refresh as refresh_html_report, snapshot as sn
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "shared_representation"))
 from staging_paths import get_staging_root, get_demo_name
+from game_ir import build_ir
 from placement_constraints import ALLOWED_ELEMENT_TYPES
 
 
@@ -75,6 +76,19 @@ def backend(args, route, suffix="requests", image=False):
     provider = make_backend(args.router, route, Path(get_staging_root(ROOT)) / "codex" / suffix,
                             args.image_timeout if image else args.codex_timeout, args.codex, args.codex_model)
     return provider if image else PlanningBackend(provider)
+
+
+def export_ir(args):
+    module = asset_module()
+    plan = args.asset_plan or module.DEFAULT_ASSET_PLAN
+    if args.router.finishing and (args.command == "run" or not args.asset_plan):
+        plan = module.OUTPUT_DIR / "finished/asset_plan.json"
+    assets_only = args.assets_only or (args.command == "run" and args.to_stage <= 8)
+    game = build_ir(module.STAGING_ROOT, module.PROJECT_ROOT, module.load_json(plan), assets_only)
+    output = module.STAGING_ROOT / "game_ir.json"
+    write_json(output, game)
+    print(f"Game IR: {output}")
+    return output
 
 
 def preview_routes(args):
@@ -354,6 +368,13 @@ def run_pipeline(args):
             entry["jobs"] = [str(p.parent) for p in sorted(set((staging / "codex").rglob("prompt.txt")) - jobs_before)]
             capture(entry, "outputs")
             publish()
+    if args.export_ir:
+        try:
+            report["game_ir"] = str(export_ir(args))
+        except Exception as exc:
+            report.update(status="failed", ir_error=str(exc))
+            publish()
+            raise
     report["status"] = "succeeded"
     publish()
     print(f"Run record: {run_log}")
@@ -425,7 +446,7 @@ def smoke(args):
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["doctor", "smoke", "run", "images", "meshes", "routes", "backends", "finish"])
+    parser.add_argument("command", choices=["doctor", "smoke", "run", "images", "meshes", "routes", "backends", "finish", "ir"])
     parser.add_argument("--backend-config", default=os.environ.get("CODE2GAMES_BACKEND_CONFIG"))
     parser.add_argument("--demo", default="codex_demo")
     parser.add_argument("--codex", default="codex")
@@ -448,6 +469,8 @@ def parse_args():
     parser.add_argument("--npc-height", type=float, default=1.7)
     parser.add_argument("--npc-yaw", type=float, default=90)
     parser.add_argument("--asset-plan")
+    parser.add_argument("--export-ir", action="store_true", help="Export Game IR after run")
+    parser.add_argument("--assets-only", action="store_true", help="Omit scene and gameplay tracks from Game IR")
     parser.add_argument("--reuse-images", action="store_true")
     parser.add_argument("--style-reference", action="append", default=[], help="Scene image attached to native image generation; repeatable")
     parser.add_argument("--skip-existing", action="store_true")
@@ -468,7 +491,7 @@ def main():
     if not 0 < args.codex_timeout < 290:
         raise ValueError("codex-timeout must be below the original VLM HTTP timeout (300 seconds)")
     try:
-        {"finish": lambda a: finish_assets(a, asset_module()),
+        {"ir": export_ir, "finish": lambda a: finish_assets(a, asset_module()),
          "backends": lambda a: print(json.dumps(a.router.registry.describe(), indent=2)),
          "routes": preview_routes, "doctor": doctor, "smoke": smoke, "run": run_pipeline,
          "images": generate_images, "meshes": generate_meshes}[args.command](args)

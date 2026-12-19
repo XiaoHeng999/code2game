@@ -950,6 +950,7 @@ def instantiate_asset(
     root["code2games_original_candidate_id"] = resolved.get("original_candidate_id", "")
     root["code2games_resolved_candidate_id"] = resolved.get("resolved_candidate_id", "")
     root["code2games_surface_alignment_mode"] = alignment_mode
+    root["code2games_pivot_m"] = list(origin)
     root.matrix_world = target_transform(
         target,
         scale,
@@ -1673,6 +1674,8 @@ def main():
                     "candidate_support_class": resolved_item.get("support_class"),
                     "placement_tuning": tuning,
                     "scale_xyz": vec_list(scale),
+                    "root_matrix": [list(row) for row in root.matrix_world],
+                    "pivot_m": list(root["code2games_pivot_m"]),
                     "ground_z_adjustment_m": round(float(ground_adjustment_z), 6),
                     "applied_clearance_z_m": round(float(applied_clearance_z), 6),
                     "automatic_sink_z_m": round(float(automatic_sink_z), 6),
