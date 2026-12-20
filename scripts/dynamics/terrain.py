@@ -44,7 +44,7 @@ class Valley:
     def _color(self,x,y,rng):
         h = self._height(x,y)/self.size
         base = (.43,.29,.15) if abs(y)<1.5 else (
-            (.32,.30,.25) if h>.09 else (.34,.40,.13) if h>.025 else (.24,.33,.09))
+            (.23,.22,.17) if h>.09 else (.21,.27,.065) if h>.025 else (.15,.23,.055))
         tint = .96+rng.random()*.08
         return tuple(v*tint for v in base)+(1,)
 
@@ -84,7 +84,7 @@ class Valley:
         for i in range(self.cells+1):
             x = self.step*i-self.size/2
             for sign in (-1,1):
-                vertices.append((x,self.river(x)+sign*self.size*.042,-self.size*.021))
+                vertices.append((x,self.river(x)+sign*self.size*.068,-self.size*.021))
         water.from_pydata(vertices,[],[(i,i+2,i+3,i+1) for i in range(0,self.cells*2,2)])
         surface = bpy.data.materials.new("Water")
         surface.use_nodes = True

@@ -13,3 +13,14 @@ class DynamicTests(unittest.TestCase):
         self.assertAlmostEqual(valley.sample(48,48),valley.points[-1][2])
         with self.assertRaises(ValueError):
             valley.sample(49,0)
+
+    def test_profiles(self):
+        from run_dynamic import validate
+        game = {"version":"code2games/1","coordinates":{"unit":"meter","up":"Z","handedness":"right","mesh_up":"Y"},
+                "assets":[{"id":"horse"}],"instances":[],"characters":[],"timeline":{}}
+        actor = {"id":"a","quadruped":{"asset":"horse","height":2}}
+        validate(game,{"actors":[actor]})
+        for profile in [{"actors":[actor,actor]}, {"actors":[dict(actor,effects=["cape"])]},
+                        {"actors":[dict(actor,gait="run")]}, {"fps":0}, {"actors":[{"id":"a"}]}]:
+            with self.assertRaises(ValueError):
+                validate(game,profile)
