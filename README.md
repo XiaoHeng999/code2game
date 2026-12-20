@@ -248,6 +248,40 @@ python scripts/run_codex_pipeline.py ir --demo adaptive_props --assets-only \
 
 [Game IR 定义与校验](shared_representation/game_ir.py) 覆盖场景相机、资产、实例、角色、规则、事件和镜头时间线。世界坐标采用右手系、Z 向上、米制，GLB 使用 Y 向上。新装配记录以行优先矩阵保存根变换，应用到已转换至 Z 向上且减去局部枢轴的坐标。历史场景可能缺少矩阵、枢轴和角色朝向，缺失项保留为空。导出器检查引用和文件，场景源文件与角色 FBX 仅保留引用。引擎专用的导入和玩法执行需要单独的适配器。
 
+### 从 Game IR 生成动态场景
+
+[动态场景入口](scripts/run_dynamic.py) 用独立 Blender 进程读取 Game IR 的资产和实例，生成新场景。以下示例使用本地骑马项目的两个静态 GLB 和资产计划。生成资产未纳入 Git。替换输入时，请确保 [骑马配置](scripts/dynamics/riding.json) 里的资产 ID 在 IR 中存在。这里验证过 Blender 4.2.11，使用其他版本时需检查 FBX 导入导出 API。
+
+```bash
+export BLENDER_BIN="$HOME/.local/opt/blender-4.2.11-linux-x64/blender"
+.venv/bin/python scripts/run_codex_pipeline.py ir --demo dynamic_riding \
+  --asset-plan output/game_staging/song_riding_20261124/asset_realization/asset_plan.json \
+  --assets-only
+
+.venv/bin/python scripts/run_dynamic.py \
+  --ir output/game_staging/dynamic_riding/game_ir.json \
+  --profile scripts/dynamics/riding.json \
+  --output output/mounted_courier --preview --video --ue5
+```
+
+`--output` 指向新目录。主产物是 `world.blend`、`report.json` 和 `build.log`。三个选项分别增加预览图、H.264 视频和 UE5 导入包。运行 `.venv/bin/python -m unittest discover -s scripts` 验证流程。缺少 Blender 或骑马 GLB 时会跳过对应的集成测试。
+
+| 配置项 | 行为 |
+|---|---|
+| `actors` | 每个角色包含唯一 `id`。可指定 `human`、`quadruped`，或组合为骑乘角色。各部分以 `asset` 引用 GLB，`height` 单位为米，`yaw` 单位为度。旋转后应面向 +X。 |
+| `position` | 初始 XYZ，Z 为程序化步态相对地表的高度。行进方向沿 +X。 |
+| `gait` | `idle`、`walk`、`trot` 或 `gallop`。用二段 IK 和躯干高度补偿拟合地形。报告中的误差衡量骨骼目标，不衡量网格穿插或打滑。 |
+| `retarget` | 与 `gait` 二选一。示例如 `{"file":"walk.fbx","mapping":{"fore_L_upper":"fore_L_upper","human_spine":"rider_spine"}}`。文件相对配置目录，映射方向为目标骨骼到源骨骼。源 FBX 需有单个骨架和动作。只迁移旋转，未映射的骨骼保持静止。 |
+| `effects` | 骑乘角色可用 `["reins","cape"]`。缰绳与披风通过位置约束、地面与躯干近似碰撞计算，再烘焙成 Blender 形态键。 |
+| `terrain` | 指定 `size`、`cells`、`seed` 和可选 `vegetation`，生成带道路、河流和山脊的方形地形。确保完整路线和马蹄落点都在地形内。 |
+| `fps`、`frames` | 控制采样频率与总帧数。长序列的形态键会增加文件体积。 |
+
+自动绑定针对站立、四蹄分离的马形四足动物，以及 A 姿态或坐姿的人形网格。源网格需要未绑定骨架。不同体型可能需要调整 [骨架模板](scripts/dynamics/rigging.py) 和蒙皮权重。该入口按配置驱动动作，读取 IR 静态实例的根矩阵与局部枢轴，旧记录缺少矩阵时采用包围盒近似放置。它不会打开原始 .blend 或执行 IR 中的游戏规则、事件、NPC 和镜头轨道。
+
+**UE5 导入** 使用 `UE5/manifest.json` 和配套 FBX。导出后自动用新 Blender 进程回读网格、骨架、绑定、帧数和根骨位移，结果写入 `UE5/blender_readback.json`。在 UE5 中启用 Python Editor Script Plugin 和 Editor Scripting Utilities，打开新空关卡并执行包内的 `ue5_import.py`。脚本通过 FBX 工厂向未使用的 `/Game/Code2GamesDynamic` 目录写入资产，在当前关卡原点创建对象，关卡需手动保存。重新导入前可修改脚本中的 `DEST`。
+
+UE5 编辑器内的导入和播放尚未验证。FBX 包省略形态键二级运动、相机、灯光和游戏逻辑。材质可能需要在引擎中接回顶点色和单独导出的粗糙度、金属度贴图。根骨保留世界位移，循环播放会回到起点。
+
 ### 配置其他模型
 
 复制示例配置，保留 `providers`，按需修改下列三个字段。模型名需改为网关实际部署 ID，密钥仅通过环境变量提供。指定 `--backend-config` 优先于环境变量 `CODE2GAMES_BACKEND_CONFIG`。
