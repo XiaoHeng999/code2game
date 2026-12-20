@@ -47,6 +47,7 @@ def main():
     p.add_argument("--profile", type=Path)
     p.add_argument("--output", type=Path, required=True, help="New output directory")
     p.add_argument("--blender",default=os.environ.get("BLENDER_BIN","blender"))
+    p.add_argument("--video",action="store_true")
     p.add_argument("--ue5",action="store_true")
     p.add_argument("--preview",action="store_true")
     args = p.parse_args()
@@ -57,7 +58,7 @@ def main():
     out.mkdir(parents=True, exist_ok=False)
     request = {"ir":str(args.ir.resolve()), "profile":profile,
                "base":str(args.profile.resolve().parent if args.profile else args.ir.resolve().parent),
-               "ue5":args.ue5, "preview":args.preview}
+               "video":args.video, "ue5":args.ue5, "preview":args.preview}
     job = out/"job.json"
     job.write_text(json.dumps(request, indent=2))
     with (out/"build.log").open("w") as log:

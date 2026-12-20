@@ -117,6 +117,17 @@ def main(job):
         scene.frame_set(max(1,scene.frame_end//2))
         scene.render.filepath = str(out/"preview.png")
         bpy.ops.render.render(write_still=True)
+    if request["video"]:
+        scene.render.filepath = str(out/"motion.mp4")
+        scene.render.image_settings.file_format = "FFMPEG"
+        scene.render.ffmpeg.format = "MPEG4"
+        scene.render.ffmpeg.codec = "H264"
+        scene.render.ffmpeg.constant_rate_factor = "HIGH"
+        scene.cycles.samples = 4
+        scene.render.use_persistent_data = True
+        bpy.ops.render.render(animation=True)
+        if not (out/"motion.mp4").is_file():
+            raise RuntimeError("No preview video was written")
     if request["ue5"]:
         from dynamics.package import export
         report["ue5"] = export(out/"UE5",scene,static,rigs)
