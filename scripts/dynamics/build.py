@@ -7,7 +7,7 @@ from mathutils import Matrix, Vector
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from dynamics import rigging, motion, secondary
-from dynamics.terrain import Valley
+from dynamics.terrain import Valley, vegetation
 
 
 def place(item, asset, path):
@@ -80,8 +80,12 @@ def main(job):
     static, rigs = [], []
     ground = lambda x,y: 0
     if "terrain" in profile:
-        valley = Valley(**profile["terrain"])
+        terrain_config = dict(profile["terrain"])
+        scatter = terrain_config.pop("vegetation", False)
+        valley = Valley(**terrain_config)
         static.extend(valley.build())
+        if scatter:
+            static.append(vegetation(valley, terrain_config.get("seed", 7)))
         ground = valley.sample
         report["terrain"] = {"triangles":len(valley.faces), **profile["terrain"]}
     visible = [i for i in game["instances"] if i.get("asset_id")]

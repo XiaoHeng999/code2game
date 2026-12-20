@@ -95,3 +95,66 @@ class Valley:
         river = bpy.data.objects.new("River",water)
         bpy.context.collection.objects.link(river)
         return [obj,river]
+
+
+def vegetation(valley, seed):
+    """Batch meadow tufts and stands of conifers into one decorative mesh."""
+    import bpy
+    rng = random.Random(seed)
+    vertices, faces, colors = [], [], []
+    def polygon(points, tint):
+        base = len(vertices)
+        vertices.extend(points)
+        faces.append(tuple(range(base,len(vertices))))
+        colors.append(tint)
+    def cone(x,y,z,r,h,color):
+        phase = rng.uniform(0,math.tau)
+        ring = [(x+r*math.cos(phase+i*math.pi/4),y+r*math.sin(phase+i*math.pi/4),z+r*rng.uniform(-.11,.11))
+                for i in range(8)]
+        for a,b in zip(ring,ring[1:]+ring[:1]):
+            polygon([a,b,(x,y,z+h)],color)
+        polygon(ring[::-1],color)
+    half = valley.size/2
+    for _ in range(72):
+        cx,cy = rng.uniform(-half,half),rng.uniform(-half,half)
+        for _ in range(rng.randint(3,12)):
+            x,y = rng.gauss(cx,2.8),rng.gauss(cy,2.8)
+            if not (abs(x)<half and 5 < abs(y) < half and abs(y-valley.river(x))>valley.size*.075):
+                continue
+            z = valley.sample(x,y)
+            h = rng.uniform(1.5,4.6)
+            cone(x,y,z-.3,.05*h,h,(.15,.065,.022,1))
+            tint = rng.uniform(.7,1.4)
+            for k in range(3):
+                cone(x,y,z+(.18+.19*k)*h,(.23-.046*k)*h,(.50-.03*k)*h,
+                     (.04*tint,.11*tint,.052*tint,1))
+    for _ in range(7200):
+        x,y = rng.uniform(-half,half),rng.uniform(-half,half)
+        if abs(y)<1.55 or abs(y-valley.river(x))<.055*valley.size:
+            continue
+        z = valley.sample(x,y)
+        h = rng.uniform(.12,.38)
+        tint = rng.uniform(.7,1.22)
+        for k in range(4):
+            a = k*math.pi/4
+            dx,dy = h*.14*math.cos(a),h*.14*math.sin(a)
+            polygon([(x-dx,y-dy,z-.04),(x+dx,y+dy,z-.04),
+                     (x+dy*3+.07,y-dx*3,z+h*rng.uniform(.65,1.1))],
+                    (.3*tint,.34*tint,.055*tint,1))
+    mesh = bpy.data.meshes.new("Groves")
+    mesh.from_pydata(vertices,[],faces)
+    mesh.update()
+    layer = mesh.color_attributes.new(name="LeafTint",type="BYTE_COLOR",domain="CORNER")
+    for face,color in zip(mesh.polygons,colors):
+        for i in face.loop_indices:
+            layer.data[i].color = color
+    mat = bpy.data.materials.new("Needles and grass")
+    mat.use_nodes = True
+    nodes = mat.node_tree.nodes
+    vc = nodes.new("ShaderNodeVertexColor")
+    vc.layer_name = layer.name
+    mat.node_tree.links.new(vc.outputs["Color"],nodes['Principled BSDF'].inputs['Base Color'])
+    mesh.materials.append(mat)
+    obj = bpy.data.objects.new("Groves",mesh)
+    bpy.context.collection.objects.link(obj)
+    return obj

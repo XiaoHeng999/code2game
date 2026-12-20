@@ -43,8 +43,9 @@ def export(directory, scene, static, rigs):
                                         "materials":[]}
             textures[image.name]["materials"].append(material.name)
     records = []
-    for name,group in [("SM_World",[o for o in static if o.name!="River"]),
-                       ("SM_River",[o for o in static if o.name=="River"])]:
+    for name,group in [("SM_World",[o for o in static if o.name not in ("River","Groves")]),
+                       ("SM_River",[o for o in static if o.name=="River"]),
+                       ("SM_Groves",[o for o in static if o.name=="Groves"])]:
         if group:
             fbx(directory/(name+".fbx"),group)
             records.append({"kind":"static","file":name+".fbx","collision":name=="SM_World"})

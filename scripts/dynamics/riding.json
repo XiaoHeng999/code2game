@@ -27,7 +27,8 @@
   "terrain": {
     "size": 96,
     "cells": 192,
-    "seed": 7
+    "seed": 7,
+    "vegetation": true
   },
   "fps": 30,
   "frames": 101
