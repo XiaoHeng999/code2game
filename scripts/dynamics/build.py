@@ -113,6 +113,9 @@ def main(job):
         scene.frame_set(max(1,scene.frame_end//2))
         scene.render.filepath = str(out/"preview.png")
         bpy.ops.render.render(write_still=True)
+    if request["ue5"]:
+        from dynamics.package import export
+        report["ue5"] = export(out/"UE5",scene,static,rigs)
     (out/"report.json").write_text(json.dumps(report,indent=2,allow_nan=False))
 
 
