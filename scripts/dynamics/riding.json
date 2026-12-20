@@ -1,0 +1,7 @@
+{
+  "actors": [{
+    "id": "MountedCourier",
+    "quadruped": {"asset": "song_horse", "height": 2.05, "yaw": 180},
+    "human": {"asset": "song_rider", "height": 1.55, "yaw": 90}
+  }]
+}
