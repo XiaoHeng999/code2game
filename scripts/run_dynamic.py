@@ -66,6 +66,11 @@ def main():
                                 stdout=log,stderr=subprocess.STDOUT)
     if result.returncode or not (out/"report.json").is_file():
         raise RuntimeError(f"Scene build failed. Inspect {out/'build.log'}")
+    if args.ue5:
+        with (out/"readback.log").open("w") as log:
+            subprocess.run([args.blender,"-b","--factory-startup","--disable-autoexec",
+                            "--python-exit-code","1","-P",str(ROOT/"scripts/dynamics/verify.py"),
+                            "--",str(out/"UE5")], stdout=log,stderr=subprocess.STDOUT,check=True)
     print(out/"world.blend")
 
 
