@@ -20,8 +20,11 @@ def match_shape(asset, dimensions):
     if dimensions["texture"] == "complex":
         return None
     name = asset["asset_name"].lower().replace("_", " ")
+    # A template must name the object itself, not a modifier in "coin purse".
+    # Allow numeric instance suffixes such as gold_coin_02 or Rock.001.
+    name = re.sub(r"[ .-]+\d+$", "", name.strip())
     for shape, pattern in SHAPES.items():
-        if re.search(pattern, name):
+        if re.search(rf"(?:{pattern})$", name):
             if shape in {"box", "cylinder"} and asset.get("flat_base_policy") != "allow":
                 return None
             return shape

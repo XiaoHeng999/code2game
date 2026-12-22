@@ -8,9 +8,13 @@ def estimate(asset):
     name = str(asset.get("asset_name", "")).lower().replace("_", " ")
     role = str(asset.get("asset_role", "")).lower()
     prompt = str(asset.get("generation_prompt_en", "")).lower()
-    design = name + " " + re.sub(r"\b(?:no|without|avoid)\b[^.;\n]*", "", prompt)
+    # Keep positive requirements in later clauses, even after a negative prompt.
+    design = name + " " + re.sub(
+        r"(?:\b(?:no|without|avoid|not)\b|不需要|无需|无须|不要|不能|不可|禁止)"
+        r"[^,.;，。；\n]*?(?=[,.;，。；\n]|\bbut\b|但|$)", "", prompt,
+    )
     geometry = "standard"
-    if re.search(r"\b(box|chest|crate|barrel|cube|sphere|ball|coin|rock|cylinder|cone|plank)\b|箱子|木箱|宝箱|球体|石头|圆柱", design):
+    if re.search(r"\b(box|chest|crate|barrel|cube|sphere|ball|coin|rock|cylinder|cone|plank)\b|箱子|木箱|宝箱|金币|球体|石头|圆柱", design):
         geometry = "simple"
     if "character" in role or re.search(
         r"\b(horse|rider|person|character|humanoid|animal|dragon|creature|monster|warrior|robot|vehicle|"
@@ -24,7 +28,10 @@ def estimate(asset):
     if re.search(r"intricate|embroid\w*|filigree|ornate|inscription|刺绣|花纹|铭文|精细纹理", design):
         texture = "complex"
     motion = "simple"
-    if re.search(r"\b(hinged|movable|rotating)\b|铰链|旋转", design):
+    if re.search(
+        r"\b(hinged|movable|rotating|openable|opens|closes|swings|sliding)\b"
+        r"|\b(?:can|must|should|to) (?:open|close)\b|铰链|旋转|打开|开启|开合|可移动|可滑动", design,
+    ):
         motion = "standard"
     if "animated" in role or re.search(r"\b(rigged|articulated|animated|skeletal)\b|绑定|骨骼|关节", design):
         motion = "complex"
