@@ -10,6 +10,7 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -207,12 +208,33 @@ def movement_mode(genre, placement):
     return "ground"
 
 
+def requires_interaction(purpose):
+    # Only the intended action counts, even when the object's label says "interactive".
+    for clause in re.split(r"[,.;!?，。；！？]|\bbut\b|但是", str(purpose).lower()):
+        action = re.search(
+            r"\b(?:interact(?:ion|ing|s)?|inspect(?:ion|ing|s)?|activates?|activation|opens?)\b"
+            r"|交互|互动|检查|检视|调查|激活|开启|打开", clause)
+        if not action:
+            continue
+        prefix = clause[:action.start()]
+        if re.search(r"\b(?:no|not|never|without|avoid|don't|non-)\b|不|无需|无须|禁止|避免|无$", prefix):
+            continue
+        if action.group() == "open" and re.search(r"\b(?:an|the|already|remains?|stays?)\s+$", prefix):
+            continue
+        if not re.match(r"\s*(?:(?:is|are) )?(?:not (?:required|needed)|optional)\b", clause[action.end():]):
+            return True
+    return False
+
+
 def infer_event(placement, mode):
     explicit = placement.get("event_type") or placement.get("director_event_type")
     if explicit:
         return str(explicit)
     element_type = str(placement.get("element_type") or "").lower()
     hint = text_hint(placement)
+    if element_type == "objective_object" and mode == "ground" and requires_interaction(
+            placement.get("gameplay_purpose", "")):
+        return "interact"
     if "spawn" in element_type:
         return "spawn"
     if element_type in {"goal", "goal_area", "finish", "extraction_zone"} or any(word in hint for word in ("finish", "extract", "goal")):

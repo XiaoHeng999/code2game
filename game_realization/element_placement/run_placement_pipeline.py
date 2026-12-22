@@ -167,6 +167,13 @@ def resolve_placements(selection, requirements, candidates):
             "placement_reason": str(item.get("placement_reason") or ""),
             "scene_mesh_collision_status": "deferred_until_asset_geometry_is_known",
         })
+        # Preserve authored events when restoring coordinates from candidate IDs.
+        for key in ("event_type", "director_event_type"):
+            event = requirement.get(key) or item.get(key)
+            if event is not None:
+                if not isinstance(event, str) or not event.strip():
+                    raise ValueError("placement %d has invalid %s" % (index, key))
+                elements[-1][key] = event.strip()
         tuning = {"surface_alignment_mode": resolved_surface_alignment_mode(item, candidate)}
         for key in ("max_tilt_degrees", "surface_clearance_m", "vegetation_clearance_radius_m", "yaw_degrees"):
             if key in item:
