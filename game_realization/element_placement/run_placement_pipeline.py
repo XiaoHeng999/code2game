@@ -167,6 +167,8 @@ def resolve_placements(selection, requirements, candidates):
             "placement_reason": str(item.get("placement_reason") or ""),
             "scene_mesh_collision_status": "deferred_until_asset_geometry_is_known",
         })
+        if "components" in requirement:
+            elements[-1]["components"] = requirement["components"]
         # Preserve authored events when restoring coordinates from candidate IDs.
         for key in ("event_type", "director_event_type"):
             event = requirement.get(key) or item.get(key)

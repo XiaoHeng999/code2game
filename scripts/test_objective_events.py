@@ -30,6 +30,10 @@ class ObjectiveEvents(unittest.TestCase):
             with self.subTest(purpose=purpose):
                 self.assertEqual(infer_event(self.resolve(purpose), "ground"), "move")
 
+    def test_component_restrictions_survive_placement(self):
+        item = self.resolve("Inspect", {"components": ["Interactable"]})
+        self.assertEqual(item["components"], ["Interactable"])
+
     def test_explicit_events_survive_placement(self):
         self.assertEqual(infer_event(self.resolve("Inspect", event_type="move",
                                                 director_event_type="interact"), "ground"), "move")

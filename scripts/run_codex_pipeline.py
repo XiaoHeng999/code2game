@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT / "shared_representation"))
 from staging_paths import get_staging_root, get_demo_name
 from game_ir import build_ir
 from engines import ENGINES
+from engines.planning import plan_mission
 from placement_constraints import ALLOWED_ELEMENT_TYPES
 
 
@@ -86,12 +87,25 @@ def export_ir(args):
         plan = module.OUTPUT_DIR / "finished/asset_plan.json"
     assets_only = args.assets_only or (args.command == "run" and args.to_stage <= 8)
     game = build_ir(module.STAGING_ROOT, module.PROJECT_ROOT, module.load_json(plan), assets_only)
+    if args.engine:
+        rules = game["rules"]
+        if args.mission:
+            spec = json.loads(Path(args.mission).read_text())
+            if not isinstance(spec, dict):
+                raise ValueError("Expected a mission object")
+            rules.update(mission=spec, mission_source="file")
+        elif args.mission_prompt or ("mission" not in rules and args.command == "run"):
+            def request(payload):
+                route = args.router.stage("rules", args.mission_prompt or args.prompt)
+                return backend(args, route, "mission").chat(payload)
+            spec, source = plan_mission(game, args.mission_prompt, request)
+            rules.update(mission=spec, mission_source=source)
+            print(f"Mission planner: {source}")
     output = module.STAGING_ROOT / "game_ir.json"
     write_json(output, game)
     print(f"Game IR: {output}")
     if args.engine:
-        spec = json.loads(Path(args.mission).read_text()) if args.mission else None
-        project = ENGINES[args.engine](module.STAGING_ROOT, game, args.game_output, args.blender, spec)
+        project = ENGINES[args.engine](module.STAGING_ROOT, game, args.game_output, args.blender, None)
         print(f"Playable project: {project}")
     return output
 
@@ -489,14 +503,16 @@ def parse_args():
     parser.add_argument("--with-image", action="store_true")
     parser.add_argument("--engine", choices=sorted(ENGINES), help="Build a playable project from placed assets")
     parser.add_argument("--game-output", help="New directory for the playable engine project")
-    parser.add_argument("--mission", help="Explicit ordered mission JSON for the engine")
+    missions = parser.add_mutually_exclusive_group()
+    missions.add_argument("--mission-prompt", help="New gameplay instruction, using rules agent for complex prompts")
+    missions.add_argument("--mission", help="Explicit ordered mission JSON for the engine")
     args = parser.parse_args()
     if args.engine:
         if not args.game_output or args.assets_only or args.command not in ("run", "ir"):
             parser.error("--engine requires run or ir with --game-output and a placed world")
         if args.command == "run" and args.to_stage < 9:
             parser.error("--engine requires stage 9 or later")
-    elif args.mission or args.game_output:
+    elif args.mission or args.mission_prompt or args.game_output:
         parser.error("--mission and --game-output require --engine")
     args.router = Router(args.backend_config)
     return args

@@ -45,3 +45,26 @@ class MissionTests(unittest.TestCase):
             self.game["instances"][1]["components"] = invalid
             with self.assertRaises(ValueError):
                 compile_mission(self.game, self.spec)
+
+    def test_simple_instructions(self):
+        from engines.planning import plan_mission
+        self.game["instances"].pop(1)
+        for text in ("30秒内先检查目标，然后拾取它，返回起点", "Within 30 seconds inspect the item, pick up it and return to start"):
+            spec, route = plan_mission(self.game, text, self.fail)
+            self.assertEqual(route, "local")
+            self.assertEqual(spec["time_limit_seconds"], 30)
+            self.assertEqual([s["action"] for s in spec["steps"]], ["interact", "pickup", "reach"])
+            self.assertEqual(spec["steps"][-1]["requires"], "cargo")
+
+    def test_agent_receives_capabilities_and_cannot_invent_targets(self):
+        import json
+        from engines.planning import plan_mission
+        def agent(payload):
+            data = json.loads(payload["messages"][1]["content"])
+            self.assertEqual(data["entities"][0]["actions"], ["reach"])
+            return {"choices": [{"message": {"content": json.dumps(self.spec)}}]}
+        spec, route = plan_mission(self.game, "取钥匙再激活机关", agent)
+        self.assertEqual((spec, route), (self.spec, "rules_agent"))
+        self.spec["steps"][0]["target"] = "made_up"
+        with self.assertRaisesRegex(ValueError, "Unavailable target"):
+            plan_mission(self.game, "取钥匙再激活机关", agent)

@@ -15,7 +15,7 @@ func run():
     press(KEY_E)
     await physics_frame
     press(KEY_E, false)
-    if world.index != 2 or world.score != 25 or not world.inventory.has("cargo"): return fail("pickup")
+    if world.index != 2 or world.score != int(world.mission.steps[0].points + world.mission.steps[1].points) or not world.inventory.has("cargo"): return fail("pickup")
     for node in world.targets[world.mission.steps[1].tag]:
         if node.visible: return fail("not removed")
     press(KEY_S)
