@@ -1,0 +1,8 @@
+{
+  "time_limit_seconds": 30,
+  "steps": [
+    {"action": "interact", "target": "placement_001", "label": "Inspect the cargo", "gives": "permission"},
+    {"action": "pickup", "target": "placement_001", "label": "Take the cargo", "requires": "permission", "gives": "cargo", "points": 25},
+    {"action": "reach", "target": "placement_000", "label": "Return to your starting point", "requires": "cargo", "range_m": 0.9, "points": 75}
+  ]
+}

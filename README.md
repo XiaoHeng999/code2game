@@ -16,6 +16,39 @@ Code2Games 是一个将已有 3D 场景、自然语言游戏意图和角色资�
 - 生成游戏路径、角色运动和跟随相机；
 - 输出最终的 Blender 游戏世界文件和 gameplay 视频。
 
+## 构建可玩的 Godot 4 项目
+
+已有第 9 阶段的装配场景后，可直接生成第一人称项目。需要同一演示目录下的 `staged_scene.blend`、资产计划、GLB、放置报告与规则。以下示例使用本地赵沟桥数据，场景文件未随 Git 发布。使用能读取该场景的 Blender 版本，实测 Blender 4.5.3 和 Godot 4.1。
+
+```bash
+.venv/bin/python scripts/run_codex_pipeline.py ir \
+  --demo zhaogouqiao_consistency_v2 --blender /path/to/blender \
+  --engine godot --game-output output/my_discovery
+godot --path output/my_discovery
+```
+
+也可以在原有 `run` 命令中加 `--to-stage 9 --engine godot --game-output 新目录`。无需 NPC、预制路线或视频。输出目录必须是新目录。省略引擎选项时保留原有流程。
+
+按 Enter 或移动开始计时，WASD 行走，鼠标转向，看到提示时按 E，R 重开，Esc 释放鼠标，点击重新捕获。角色需落地，交互目标中心须在视野内且相机到中心的射线先命中目标。交互距离取角色到目标世界包围盒的水平距离，到达事件使用三维距离。
+
+### 更换任务
+
+[任务编译器](scripts/engines/mission.py) 按 `--mission`、规则中的 `mission`、旧版单目标探索规则的顺序选取配置。旧版适配仅提取部分英文规则，默认交互距离 0.75 米，未识别到分数时为 0。请核对生成的 `mission.json`。复杂目标应显式配置。
+
+在上面的构建命令中加 `--mission scripts/engines/return.example.json` 并改用新的输出目录，可将同一场景改为检查、拾取、返回起点的任务。参见 [完整配置](scripts/engines/return.example.json)。
+
+- `time_limit_seconds` 控制整局时间，`steps` 顺序执行。每步 `target` 来自 Game IR 的实例 ID，换场景时需对照实际 ID。
+- `action` 支持 `interact`、`pickup` 和 `reach`。前两项需要已装配的实体网格。拾取会隐藏物体并关闭碰撞，到达自动触发。
+- `requires` 和 `gives` 分别检查和写入持久到本局结束的物品标记。每步可设置 `label`、`range_m`、`points`。最后一步完成即胜利。重开重置状态。
+- [引擎注册入口](scripts/engines/__init__.py) 目前提供 Godot，使用静态场景快照和运行时读取的 GLB。部分程序化材质取视口色，碰撞默认使用三角网格，草叶等装饰按英文名称过滤。尚未实现水域禁行、可动关节、NPC 行为、骑乘控制或 UE5 玩法绑定。
+
+可对两份赵沟桥示例运行真实 Godot 物理和按键测试。第一条针对 100 分的单目标探索，第二条针对上述返回任务。
+
+```bash
+godot --headless --fixed-fps 60 --path output/my_discovery --script "$PWD/scripts/engines/check_discovery.gd"
+godot --headless --fixed-fps 60 --path output/my_return --script "$PWD/scripts/engines/check_return.gd"
+```
+
 ## 环境要求
 
 建议使用 Linux 或 macOS，并准备以下软件和服务：

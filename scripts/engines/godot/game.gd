@@ -82,6 +82,7 @@ func _ready():
     hud.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
     hud.position = Vector2(28, 24)
     hud.add_theme_font_size_override("font_size", 22)
+    hud.add_theme_color_override("font_outline_color", Color(0.03, 0.05, 0.08))
     hud.add_theme_constant_override("outline_size", 6)
     add_child(hud)
     restart()

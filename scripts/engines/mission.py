@@ -50,7 +50,7 @@ def compile_mission(game, spec=None):
         action, target = step.get("action"), step.get("target")
         if action not in ("interact", "pickup", "reach"):
             raise ValueError(f"Unsupported action: {action}")
-        if target not in entities or target in removed or target == spawns[0]["id"]:
+        if target not in entities or target in removed or (target == spawns[0]["id"] and action != "reach"):
             raise ValueError(f"Unavailable target: {target}")
         entity = entities[target]
         if action != "reach" and not entity.get("instance_objects"):

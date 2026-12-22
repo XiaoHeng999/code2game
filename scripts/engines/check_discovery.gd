@@ -6,7 +6,7 @@ func press(code, down = true):
     event.keycode = code
     event.physical_keycode = code
     event.pressed = down
-    if code == KEY_W:
+    if code in [KEY_W, KEY_S]:
         Input.parse_input_event(event)
     else:
         root.push_input(event)

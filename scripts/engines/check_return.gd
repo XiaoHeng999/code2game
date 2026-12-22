@@ -1,0 +1,33 @@
+extends "check_discovery.gd"
+func run():
+    var world = load("res://main.tscn").instantiate()
+    root.add_child(world)
+    await physics_frame
+    press(KEY_W)
+    for n in 180:
+        await physics_frame
+        if world.can_act(world.mission.steps[0]): break
+    press(KEY_W, false)
+    press(KEY_E)
+    await physics_frame
+    press(KEY_E, false)
+    if world.index != 1 or not world.inventory.has("permission"): return fail("inspect")
+    press(KEY_E)
+    await physics_frame
+    press(KEY_E, false)
+    if world.index != 2 or world.score != 25 or not world.inventory.has("cargo"): return fail("pickup")
+    for node in world.targets[world.mission.steps[1].tag]:
+        if node.visible: return fail("not removed")
+    press(KEY_S)
+    for n in 180:
+        await physics_frame
+        if world.phase == "won": break
+    press(KEY_S, false)
+    if world.phase != "won" or world.score != 100: return fail("return")
+    press(KEY_R)
+    await physics_frame
+    if not world.inventory.is_empty(): return fail("reset")
+    for node in world.targets[world.mission.steps[1].tag]:
+        if not node.visible: return fail("restore")
+    print("PASS inspect -> pickup -> return -> 100 points -> restart")
+    quit()
