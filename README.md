@@ -1,8 +1,30 @@
 # Code2Games
 
-Code2Games 是一个将已有 3D 场景、自然语言游戏意图和角色资产组合成可运行游戏世界与玩法视频的自动化流程。项目以 Blender 为场景执行与渲染核心，通过视觉语言模型完成场景理解和玩法规划，并使用 Hunyuan3D 生成或补充游戏资产。
+Code2Games 提供游戏场景生成后端，负责场景理解、资产生成与复用、空间放置、装配和导出。下游可选择 Blender 渲染或游戏引擎适配器。角色控制、任务和计分属于可选的运行时示例。
 
 [场景评测、失败案例与改进日志](docs/scene_improvement_log.zh-CN.md)
+
+## 导出通用静态场景
+
+已有 Blender 场景时，只需 Python 标准库和能打开该文件的 Blender。独立导出不需要任务规则、出生点、NPC、模型接口或游戏引擎。每次指定一个新输出目录。
+
+```bash
+python3 scripts/export_scene.py --scene /path/to/world.blend \
+  --blender /path/to/blender --output output/world_package
+```
+
+已有第 9 阶段的装配结果时，可同时保留实例与网格的映射。输入目录需要包含 `staged_scene.blend` 和 `asset_placement/asset_placement_report.json`。
+
+```bash
+python3 scripts/export_scene.py --stage output/game_staging/my_demo \
+  --blender /path/to/blender --output output/assembled_package
+```
+
+从原有生成流程开始时，在 `scripts/run_codex_pipeline.py run` 命令中加入 `--scene-output output/assembled_package`。该模式沿用前九阶段的规划、生成和放置逻辑，装配后结束。省略此参数仍默认执行十二阶段。
+
+- `world.glb` 为静态网格和内嵌材质，可由支持 glTF 2.0 的工具读取。只导出可渲染的几何，不包含相机、灯光、蒙皮或动画。部分 Blender 程序化材质使用视口颜色近似。
+- `scene.json` 使用 `code2games.scene/1`，坐标为右手系、米、Y 向上。Blender 的 `[x, y, z]` 对应 `[x, z, -y]`。实例的 `position_m` 是放置锚点，GLB 已包含世界变换，无需再次平移。
+- `instances[].nodes` 指向该 GLB 内的网格节点索引。逻辑锚点可没有网格。独立 `--scene` 模式没有放置记录，所以实例列表为空。重排 GLB 节点后需要同步更新索引。
 
 ## 功能概览
 
@@ -16,7 +38,7 @@ Code2Games 是一个将已有 3D 场景、自然语言游戏意图和角色资�
 - 生成游戏路径、角色运动和跟随相机；
 - 输出最终的 Blender 游戏世界文件和 gameplay 视频。
 
-## 构建可玩的 Godot 4 项目
+## 可选示例：Godot 4 运行时
 
 已有第 9 阶段的装配场景后，可直接生成第一人称项目。需要同一演示目录下的 `staged_scene.blend`、资产计划、GLB、放置报告与规则。以下示例使用本地赵沟桥数据，场景文件未随 Git 发布。使用能读取该场景的 Blender 版本，实测 Blender 4.5.3 和 Godot 4.1。
 
