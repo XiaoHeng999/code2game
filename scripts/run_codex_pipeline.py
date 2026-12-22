@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "shared_representation"))
 from staging_paths import get_staging_root, get_demo_name
 from game_ir import build_ir
+from engines import ENGINES
 from placement_constraints import ALLOWED_ELEMENT_TYPES
 
 
@@ -88,6 +89,10 @@ def export_ir(args):
     output = module.STAGING_ROOT / "game_ir.json"
     write_json(output, game)
     print(f"Game IR: {output}")
+    if args.engine:
+        spec = json.loads(Path(args.mission).read_text()) if args.mission else None
+        project = ENGINES[args.engine](module.STAGING_ROOT, game, args.game_output, args.blender, spec)
+        print(f"Playable project: {project}")
     return output
 
 
@@ -370,9 +375,11 @@ def run_pipeline(args):
             entry["jobs"] = [str(p.parent) for p in sorted(set((staging / "codex").rglob("prompt.txt")) - jobs_before)]
             capture(entry, "outputs")
             publish()
-    if args.export_ir:
+    if args.export_ir or args.engine:
         try:
             report["game_ir"] = str(export_ir(args))
+            if args.engine:
+                report["game_project"] = str(Path(args.game_output).resolve())
         except Exception as exc:
             report.update(status="failed", ir_error=str(exc))
             publish()
@@ -480,7 +487,17 @@ def parse_args():
     parser.add_argument("--to-stage", type=int, default=12)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--with-image", action="store_true")
+    parser.add_argument("--engine", choices=sorted(ENGINES), help="Build a playable project from placed assets")
+    parser.add_argument("--game-output", help="New directory for the playable engine project")
+    parser.add_argument("--mission", help="Explicit ordered mission JSON for the engine")
     args = parser.parse_args()
+    if args.engine:
+        if not args.game_output or args.assets_only or args.command not in ("run", "ir"):
+            parser.error("--engine requires run or ir with --game-output and a placed world")
+        if args.command == "run" and args.to_stage < 9:
+            parser.error("--engine requires stage 9 or later")
+    elif args.mission or args.game_output:
+        parser.error("--mission and --game-output require --engine")
     args.router = Router(args.backend_config)
     return args
 
