@@ -33,7 +33,25 @@ godot --path output/my_discovery
 
 ### 更换任务
 
-[任务编译器](scripts/engines/mission.py) 按 `--mission`、规则中的 `mission`、旧版单目标探索规则的顺序选取配置。旧版适配仅提取部分英文规则，默认交互距离 0.75 米，未识别到分数时为 0。请核对生成的 `mission.json`。复杂目标应显式配置。
+可以直接给已有场景换玩法。下面的指令使用本地规则编译，无需重新生成模型。
+
+```bash
+.venv/bin/python scripts/run_codex_pipeline.py ir \
+  --demo zhaogouqiao_consistency_v2 --blender /path/to/blender \
+  --engine godot --game-output output/my_return \
+  --mission-prompt '30秒内先检查宝箱，然后拾取它，返回起点'
+godot --path output/my_return
+```
+
+[任务规划器](scripts/engines/planning.py) 的选择顺序如下。
+
+1. `--mission` 读取明确的任务 JSON，与 `--mission-prompt` 互斥。
+2. `--mission-prompt` 覆盖旧规则。只有一个可见物体、一个出生点且整句符合受支持的中英文句式时，在本地编译检查、拾取和返回。未指定时限则沿用规则时限，默认在最后一步奖励 100 分。其他句式会调用已配置的 rules Agent，向其发送任务文字、规则及实体能力目录，可能产生外部调用费用。
+3. 未指定上述参数时，优先读取规则中的 `mission`，其次适配旧版单目标探索规则。旧版适配仅提取部分英文规则，默认距离 0.75 米，未识别分数时为 0。没有匹配的旧规则时，`run --engine godot` 调用 rules Agent，单独的 `ir` 命令则提示显式提供任务。
+
+[组件注册表](scripts/engines/components.py) 当前提供 `Destination`、`Interactable`、`Pickup`。可在规则的放置需求内设置 `"components": ["Destination", "Interactable"]` 禁用拾取。不指定时按是否有实体网格推断可用能力。编译器会拒绝越权动作、未知实体、缺失前置物品和重复拾取。生成的 `mission.json` v2 只包含当前任务用到的组件，请与同版本运行时一起使用。
+
+[Godot 事件总线](scripts/engines/godot/events.gd) 由每个世界独立持有。可用 `world.events.finished.connect(callback)` 订阅结算，回调收到结果和总分。还可订阅重置、开始、物体移除、物品获得、分数变化和步骤完成。订阅者应在世界初始化前连接以接收首次重置。
 
 在上面的构建命令中加 `--mission scripts/engines/return.example.json` 并改用新的输出目录，可将同一场景改为检查、拾取、返回起点的任务。参见 [完整配置](scripts/engines/return.example.json)。
 
