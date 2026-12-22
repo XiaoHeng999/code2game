@@ -1,6 +1,15 @@
 extends "check_discovery.gd"
 func run():
     var world = load("res://main.tscn").instantiate()
+    var trace := []
+    world.events.reset.connect(func(): trace.append("reset"))
+    world.events.started.connect(func(): trace.append("start"))
+    world.events.acquired.connect(func(item): trace.append(item))
+    world.events.consumed.connect(func(id, _tag): trace.append("remove:" + id))
+    world.events.completed.connect(func(_index, _id, action): trace.append(action))
+    world.events.finished.connect(func(outcome, _score): trace.append(outcome))
+    var scores := []
+    world.events.score_changed.connect(func(total): scores.append(total))
     root.add_child(world)
     await physics_frame
     press(KEY_W)
@@ -29,5 +38,10 @@ func run():
     if not world.inventory.is_empty(): return fail("reset")
     for node in world.targets[world.mission.steps[1].tag]:
         if not node.visible: return fail("restore")
+    var expected := ["reset", "start", "permission", "interact", "remove:" + world.mission.steps[1].target,
+                     "cargo", "pickup", "reach", "won", "reset"]
+    if trace != expected or scores.is_empty() or scores.back() != 100:
+        return fail("Unexpected events: " + str(trace) + str(scores))
+    print("Events: ", trace, " scores: ", scores)
     print("PASS inspect -> pickup -> return -> 100 points -> restart")
     quit()

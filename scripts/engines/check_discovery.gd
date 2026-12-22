@@ -17,6 +17,8 @@ func _initialize():
 
 func run():
     var world = load("res://main.tscn").instantiate()
+    var results := []
+    world.events.finished.connect(func(outcome, points): results.append([outcome, points]))
     root.add_child(world)
     await physics_frame
     press(KEY_E)
@@ -52,6 +54,8 @@ func run():
         await physics_frame
     if world.phase != "expired" or world.score != 0:
         return fail("Timeout")
+    if results != [["won", 100], ["expired", 0]]:
+        return fail("Unexpected game outcomes " + str(results))
     print("PASS: distant rejection, walk, interaction, score once, restart, timeout")
     quit()
 

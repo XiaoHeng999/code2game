@@ -39,7 +39,7 @@ def build_godot(stage, game, output, blender, spec):
         (folder / "bindings.json").unlink()
         # Load the GLB at runtime without depending on editor import caches.
         (folder / "world.glb").rename(folder / "world.bin")
-        for name in ("project.godot", "main.tscn", "game.gd"):
+        for name in ("project.godot", "main.tscn", "game.gd", "events.gd"):
             shutil.copyfile(HERE / "godot" / name, folder / name)
         folder.rename(output)
     return output

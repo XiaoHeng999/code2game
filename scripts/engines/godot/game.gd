@@ -1,5 +1,6 @@
 extends Node3D
 
+var events = preload("res://events.gd").new()
 var mission: Dictionary
 var targets := {}
 var bounds := {}
@@ -85,15 +86,30 @@ func _ready():
     hud.add_theme_color_override("font_outline_color", Color(0.03, 0.05, 0.08))
     hud.add_theme_constant_override("outline_size", 6)
     add_child(hud)
+    events.reset.connect(restore_objects)
+    events.consumed.connect(remove_object)
+    events.acquired.connect(store_item)
     restart()
 
-func restart():
+func restore_objects():
     for group in targets.values():
         for mesh in group:
             mesh.show()
             for body in mesh.get_children():
                 if body is StaticBody3D:
                     body.collision_layer = 1
+
+func store_item(item: String):
+    inventory[item] = true
+
+func remove_object(_entity_id: String, tag: String):
+    for mesh in targets[tag]:
+        mesh.hide()
+        for body in mesh.get_children():
+            if body is StaticBody3D:
+                body.collision_layer = 0
+
+func restart():
     player.position = xyz(mission.spawn_m) + Vector3.UP * 0.05
     player.velocity = Vector3.ZERO
     var delta_pos = xyz(mission.steps[0].position_m) - player.position
@@ -105,6 +121,7 @@ func restart():
     remaining = mission.time_limit_seconds
     use_requested = false
     phase = "ready"
+    events.reset.emit()
     if DisplayServer.get_name() != "headless":
         Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
@@ -115,7 +132,7 @@ func _unhandled_input(event):
             KEY_R: restart()
             KEY_E: use_requested = true
             KEY_ENTER:
-                if phase == "ready": phase = "playing"
+                if phase == "ready": start_game()
     if event is InputEventMouseButton and event.pressed:
         Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
     if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -142,30 +159,38 @@ func can_act(step: Dictionary) -> bool:
     var hit := get_world_3d().direct_space_state.intersect_ray(query)
     return not hit.is_empty() and hit.collider.get_meta("target", "") == step.tag
 
+func start_game():
+    phase = "playing"
+    events.started.emit()
+
+func finish(outcome: String):
+    phase = outcome
+    events.finished.emit(phase, score)
+
 func advance(step: Dictionary):
-    if component(step).consume:
-        for mesh in targets[step.tag]:
-            mesh.hide()
-            for body in mesh.get_children():
-                if body is StaticBody3D:
-                    body.collision_layer = 0
-    if step.has("gives"):
-        inventory[step.gives] = true
-    score += int(step.points)
+    var completed_index := index
     index += 1
+    if component(step).consume:
+        events.consumed.emit(step.target, step.tag)
+    if step.has("gives"):
+        events.acquired.emit(step.gives)
+    if step.points > 0:
+        score += int(step.points)
+        events.score_changed.emit(score)
+    events.completed.emit(completed_index, step.target, step.action)
     if index == mission.steps.size():
-        phase = "won"
+        finish("won")
 
 func _physics_process(delta):
     var move := Vector3(int(Input.is_key_pressed(KEY_D)) - int(Input.is_key_pressed(KEY_A)), 0,
                         int(Input.is_key_pressed(KEY_S)) - int(Input.is_key_pressed(KEY_W)))
     if phase == "ready" and (move.length() > 0 or use_requested):
-        phase = "playing"
+        start_game()
     var prompt := ""
     if phase == "playing":
         remaining = max(0.0, remaining - delta)
         if remaining <= 0:
-            phase = "expired"
+            finish("expired")
         else:
             var speed := player.basis * move.normalized() * 3.2
             player.velocity = Vector3(speed.x, player.velocity.y - 16 * delta, speed.z)
