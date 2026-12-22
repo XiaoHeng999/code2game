@@ -86,6 +86,7 @@ def build_ir(stage, root, plan, assets_only=False):
         if element.get("asset_id") and element["asset_id"] != asset_id:
             raise ValueError(f"Asset plan and placement report disagree for {key}")
         instances.append({"id": key, "type": element["element_type"], "asset_id": asset_id,
+                          "instance_objects": element.get("instance_objects", []),
                           "position_m": element["world_xyz"], "scale": element.get("scale_xyz"),
                           "root_matrix": element.get("root_matrix"), "pivot_m": element.get("pivot_m"),
                           "spin_revolutions": element.get("spin_revolutions", 0)})
