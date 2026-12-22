@@ -2,6 +2,8 @@
 import math
 import re
 
+from .components import COMPONENTS, registry
+
 
 def positive(value, name):
     if type(value) not in (float, int) or not math.isfinite(value) or value <= 0:
@@ -29,6 +31,7 @@ def discovery(game):
 
 
 def compile_mission(game, spec=None):
+    objects = registry(game["instances"])
     entities = {item["id"]: item for item in game["instances"]}
     spawns = [i for i in entities.values() if i["type"] == "player_spawn"]
     if len(spawns) != 1:
@@ -43,18 +46,21 @@ def compile_mission(game, spec=None):
     if not isinstance(spec.get("steps"), list) or not spec["steps"]:
         raise ValueError("Mission needs steps")
     steps, inventory, removed = [], set(), set()
+    active = {}
     for step in spec["steps"]:
         if not isinstance(step, dict) or set(step) - {
                 "action", "target", "label", "range_m", "points", "requires", "gives"}:
             raise ValueError("Invalid mission step")
         action, target = step.get("action"), step.get("target")
-        if action not in ("interact", "pickup", "reach"):
-            raise ValueError(f"Unsupported action: {action}")
-        if target not in entities or target in removed or (target == spawns[0]["id"] and action != "reach"):
+        if not isinstance(target, str) or target not in entities or target in removed:
             raise ValueError(f"Unavailable target: {target}")
+        if not isinstance(action, str) or action not in objects[target]:
+            raise ValueError(f"Unsupported action {action} for {target}")
         entity = entities[target]
-        if action != "reach" and not entity.get("instance_objects"):
-            raise ValueError(f"Missing visible geometry for {target}")
+        name = objects[target][action]
+        component = COMPONENTS[name]
+        active.setdefault(target, {})[name] = dict(trigger=component.trigger,
+            geometry=component.geometry, consume=component.consume)
         for key in ("requires", "gives", "label"):
             if key in step and (not isinstance(step[key], str) or not step[key].strip()):
                 raise ValueError(f"Invalid {key}")
@@ -62,13 +68,13 @@ def compile_mission(game, spec=None):
             raise ValueError("Required item unavailable before step")
         if "gives" in step:
             inventory.add(step["gives"])
-        if action == "pickup":
+        if component.consume:
             removed.add(target)
         points = step.get("points", 0)
         if type(points) is not int or points < 0:
             raise ValueError("Invalid points")
-        steps.append({**step, "range_m": positive(step.get("range_m", .75), "range_m"),
+        steps.append({**step, "component": name, "range_m": positive(step.get("range_m", .75), "range_m"),
                       "points": points, "label": step.get("label", f"{action} {target}"),
                       "position_m": entity["position_m"]})
-    return {"version": 1, "spawn_m": spawns[0]["position_m"], "steps": steps,
+    return {"version": 2, "components": active, "spawn_m": spawns[0]["position_m"], "steps": steps,
             "time_limit_seconds": limit}

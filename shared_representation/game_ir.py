@@ -79,13 +79,16 @@ def build_ir(stage, root, plan, assets_only=False):
     if report and not report.get("ok"):
         raise ValueError("Cannot export a failed placement report")
     elements = report.get("placements", placement.get("elements", []))
+    authored = {item["placement_id"]: item for item in placement.get("elements", [])}
     instances = []
     for element in elements:
         key = element["placement_id"]
         asset_id = bindings.get(key)
+        source = authored.get(key, element)
         if element.get("asset_id") and element["asset_id"] != asset_id:
             raise ValueError(f"Asset plan and placement report disagree for {key}")
-        instances.append({"id": key, "type": element["element_type"], "asset_id": asset_id,
+        instances.append({**{k: source[k] for k in ("components", "gameplay_purpose", "source_requirement_index")
+                             if k in source}, "id": key, "type": element["element_type"], "asset_id": asset_id,
                           "instance_objects": element.get("instance_objects", []),
                           "position_m": element["world_xyz"], "scale": element.get("scale_xyz"),
                           "root_matrix": element.get("root_matrix"), "pivot_m": element.get("pivot_m"),

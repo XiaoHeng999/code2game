@@ -35,3 +35,13 @@ class MissionTests(unittest.TestCase):
             scoring_rules=["Award 80 points once"])
         step = compile_mission(self.game)["steps"][0]
         self.assertEqual((step["target"], step["range_m"], step["points"]), ("gate", 1.25, 80))
+
+    def test_registered_components(self):
+        self.game["instances"][1]["components"] = ["Pickup"]
+        compiled = compile_mission(self.game, self.spec)
+        self.assertTrue(compiled["components"]["key"]["Pickup"]["consume"])
+        self.assertEqual(compiled["steps"][1]["component"], "Interactable")
+        for invalid in (["Destination"], ["Unknown"], ["Pickup", "Pickup"], "Pickup"):
+            self.game["instances"][1]["components"] = invalid
+            with self.assertRaises(ValueError):
+                compile_mission(self.game, self.spec)

@@ -122,10 +122,13 @@ func _unhandled_input(event):
         player.rotate_y(-event.relative.x * 0.003)
         camera.rotation.x = clamp(camera.rotation.x - event.relative.y * 0.003, -1.45, 1.45)
 
+func component(step: Dictionary) -> Dictionary:
+    return mission.components[step.target][step.component]
+
 func can_act(step: Dictionary) -> bool:
     if not player.is_on_floor() or (step.has("requires") and not inventory.has(step.requires)):
         return false
-    if step.action == "reach":
+    if not component(step).geometry:
         return player.position.distance_to(xyz(step.position_m)) <= step.range_m
     var box: AABB = bounds[step.tag]
     var near_point := player.position.clamp(box.position, box.end)
@@ -140,7 +143,7 @@ func can_act(step: Dictionary) -> bool:
     return not hit.is_empty() and hit.collider.get_meta("target", "") == step.tag
 
 func advance(step: Dictionary):
-    if step.action == "pickup":
+    if component(step).consume:
         for mesh in targets[step.tag]:
             mesh.hide()
             for body in mesh.get_children():
@@ -170,7 +173,7 @@ func _physics_process(delta):
             var step: Dictionary = mission.steps[index]
             if can_act(step):
                 prompt = "E  " + step.action.to_upper()
-                if step.action == "reach" or use_requested:
+                if component(step).trigger == "enter" or use_requested:
                     advance(step)
                     prompt = ""
     use_requested = false

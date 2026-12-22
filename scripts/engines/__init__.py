@@ -15,7 +15,7 @@ def build_godot(stage, game, output, blender, spec):
     entities = {item["id"]: item for item in game["instances"]}
     bindings = {}
     for step in mission["steps"]:
-        if step["action"] == "reach":
+        if not mission["components"][step["target"]][step["component"]]["geometry"]:
             continue
         tag = f"Objective{list(entities).index(step['target'])}"
         step["tag"] = tag
