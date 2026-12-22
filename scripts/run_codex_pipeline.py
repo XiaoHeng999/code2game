@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "shared_representation"))
 from staging_paths import get_staging_root, get_demo_name
 from game_ir import build_ir
+from export_scene import export_scene
 from engines import ENGINES
 from engines.planning import plan_mission
 from placement_constraints import ALLOWED_ELEMENT_TYPES
@@ -324,10 +325,16 @@ def run_pipeline(args):
         raise ValueError("Require 1 <= from-stage <= to-stage <= 12")
     stages = stage_commands(args)
     if args.dry_run:
-        print(json.dumps([{ "stage": index, "name": name, "command": command, "outputs": list(map(str, outputs))}
-                          for index, (name, command, outputs) in enumerate(stages, 1)
-                          if args.from_stage <= index <= args.to_stage], ensure_ascii=False, indent=2))
+        preview = [{"stage": index, "name": name, "command": command, "outputs": list(map(str, outputs))}
+                   for index, (name, command, outputs) in enumerate(stages, 1)
+                   if args.from_stage <= index <= args.to_stage]
+        if args.scene_output:
+            preview.append({"name": "export_scene", "outputs": [
+                str(Path(args.scene_output) / name) for name in ("world.glb", "scene.json")]})
+        print(json.dumps(preview, ensure_ascii=False, indent=2))
         return
+    if args.scene_output and Path(args.scene_output).exists():
+        raise FileExistsError(args.scene_output)
     validate_run_inputs(args)
     staging = Path(get_staging_root(ROOT))
     run_log = staging / "codex" / ("run-" + str(time.time_ns()) + ".json")
@@ -389,6 +396,13 @@ def run_pipeline(args):
             entry["jobs"] = [str(p.parent) for p in sorted(set((staging / "codex").rglob("prompt.txt")) - jobs_before)]
             capture(entry, "outputs")
             publish()
+    if args.scene_output:
+        try:
+            report["scene_package"] = str(export_scene(args.scene_output, args.blender, stage=staging))
+        except Exception as exc:
+            report.update(status="failed", scene_export_error=str(exc))
+            publish()
+            raise
     if args.export_ir or args.engine:
         try:
             report["game_ir"] = str(export_ir(args))
@@ -498,7 +512,8 @@ def parse_args():
     parser.add_argument("--style-reference", action="append", default=[], help="Scene image attached to native image generation; repeatable")
     parser.add_argument("--skip-existing", action="store_true")
     parser.add_argument("--from-stage", type=int, default=1)
-    parser.add_argument("--to-stage", type=int, default=12)
+    parser.add_argument("--to-stage", type=int)
+    parser.add_argument("--scene-output", help="Stop after stage 9 and export a portable GLB + scene manifest")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--with-image", action="store_true")
     parser.add_argument("--engine", choices=sorted(ENGINES), help="Build a playable project from placed assets")
@@ -507,6 +522,10 @@ def parse_args():
     missions.add_argument("--mission-prompt", help="New gameplay instruction, using rules agent for complex prompts")
     missions.add_argument("--mission", help="Explicit ordered mission JSON for the engine")
     args = parser.parse_args()
+    if args.to_stage is None:
+        args.to_stage = 9 if args.scene_output else 12
+    if args.scene_output and (args.command != "run" or args.to_stage != 9 or args.engine or args.assets_only):
+        parser.error("--scene-output requires run through stage 9 without --engine or --assets-only")
     if args.engine:
         if not args.game_output or args.assets_only or args.command not in ("run", "ir"):
             parser.error("--engine requires run or ir with --game-output and a placed world")
